@@ -11,7 +11,7 @@
 #
 # ed25519 subkey of "Joshua Ellis <josh@jpellis.me>"
 FCBB791C77AAFD345F9A1173BBCCDC675AFB22A3
-# nistp256 subkey of "Joshua Ellis <josh@jpellis.me>"
-3E7B33DC8BE16039347A36C67078971CD31FA6AF
+# nistp256 subkey of "Joshua Ellis <josh@jpellis.me>", disabled pending revocation
+!3E7B33DC8BE16039347A36C67078971CD31FA6AF
 # rsa4096 subkey of "Joshua Ellis <josh@jpellis.me>"
 9C273FD8358886752F204366AC25C234C8EE3835
