@@ -1,3 +1,10 @@
+## Machine-local configuration
+################################################################################
+## Host blocks that must stay out of this repository live in ~/.ssh/config.d.
+## The Include sits before `Host *` so its host-specific values win; ssh keeps
+## the first value it sees for each option.
+Include config.d/*
+
 ## Global Configuration
 ################################################################################
 Host *
