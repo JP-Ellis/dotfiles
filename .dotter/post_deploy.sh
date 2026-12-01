@@ -131,3 +131,34 @@ build_rustic_launcher() {
 }
 
 build_rustic_launcher
+
+# MARK: macOS yabai and skhd services
+# `--start-service` writes each tool's LaunchAgent and bootstraps it; neither
+# needs sudo. Both need Accessibility access, which macOS grants only through
+# System Settings, so a first start prints where to grant it. skhd reloads
+# skhdrc on change; yabai reads yabairc only at start.
+#
+# sudo applies only to yabai's scripting addition, which also requires SIP to
+# be partially disabled. This config runs without it, so the `sticky` and
+# `pip` toggles in skhdrc are inert.
+
+start_wm_service() {
+  local name="$1" label="$2" domain
+  domain="gui/$(id -u)"
+
+  [ "$(uname -s)" = "Darwin" ] || return 0
+  [ -e "$HOME/.config/$name/${name}rc" ] || return 0
+
+  if ! command -v "$name" >/dev/null 2>&1; then
+    echo "post_deploy: $name not found; skipping its service" >&2
+    return 0
+  fi
+
+  launchctl print "$domain/$label" >/dev/null 2>&1 && return 0
+
+  "$name" --start-service
+  echo "post_deploy: started $name; grant it Accessibility in System Settings → Privacy & Security, then run \`$name --restart-service\`" >&2
+}
+
+start_wm_service yabai com.asmvik.yabai
+start_wm_service skhd com.koekeishiya.skhd
