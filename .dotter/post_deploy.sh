@@ -49,6 +49,12 @@ link_submodule_dir \
 
 link_dir "nvim" "$HOME/.config/nvim"
 
+# MARK: GnuPG home permissions
+# Dotter creates the directory with the default umask, and gpg warns about any
+# homedir that other users can read.
+
+[ -d "$HOME/.local/share/gnupg" ] && chmod 700 "$HOME/.local/share/gnupg"
+
 # MARK: macOS gpg-agent LaunchAgent
 # Registers the LaunchAgent deployed by the `gpg` package, and retires Apple's
 # ssh-agent job. The latter matters because it declares its socket with
