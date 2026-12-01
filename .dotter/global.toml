@@ -94,7 +94,7 @@
   "git/prune-merged" = { target = "~/.config/git/prune-merged", type = "symbolic" }
 
   [git.variables]
-  signingKey = "josh@jpellis.me"
+  signingKey = "BF62ED4625138073!"
   usernameGithub = "JP-Ellis"
   usernameGitlab = "JP-Ellis"
 
