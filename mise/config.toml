@@ -96,7 +96,7 @@
 # LLM and AI tools
 "aqua:anthropics/claude-code" = "2.1.332"
 "github:rtk-ai/rtk" = "v1.3.0"
-"github:ggml-org/llama.cpp" = { version = "latest", version_prefix = "b" }
+"github:ggml-org/llama.cpp" = { version = "latest", version_prefix = "b", prerelease = true }
 
 # Terminal sessions
 "github:neurosnap/zmx" = "1.0.2"
