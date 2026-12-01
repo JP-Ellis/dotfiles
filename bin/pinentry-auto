@@ -19,12 +19,26 @@ if [ -d "$_ssh_dir" ]; then
   done
 fi
 
+## gpg-agent runs under launchd or systemd with a minimal PATH, so search the
+## package-manager prefixes explicitly.
+_find() {
+  for _dir in /usr/bin /opt/homebrew/bin /usr/local/bin; do
+    if [ -x "$_dir/$1" ]; then
+      echo "$_dir/$1"
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [ "$_ssh_active" -eq 1 ]; then
-  exec /usr/bin/pinentry-curses "$@"
+  _pinentry=$(_find pinentry-curses)
+elif [ "$(uname -s)" = "Darwin" ]; then
+  _pinentry=$(_find pinentry-mac || _find pinentry-curses)
 elif [ -n "$WAYLAND_DISPLAY" ]; then
-  exec /usr/bin/pinentry-gnome3 "$@"
+  _pinentry=$(_find pinentry-gnome3)
 elif [ -n "$DISPLAY" ]; then
-  exec /usr/bin/pinentry-gtk "$@"
-else
-  exec /usr/bin/pinentry-curses "$@"
+  _pinentry=$(_find pinentry-gtk)
 fi
+
+exec "${_pinentry:-$(_find pinentry-curses)}" "$@"
