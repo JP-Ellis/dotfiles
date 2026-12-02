@@ -33,8 +33,11 @@ if _has bfs; then
   alias find=bfs
 fi
 
-## Claude Code — work account uses isolated config dir
-alias wclaude='CLAUDE_CONFIG_DIR="${HOME}/.claude-work" claude'
+## Claude Code — the dotter `claude-personal` package creates ~/.claude-personal
+## on machines where the default ~/.claude belongs to a work account.
+if [[ -d "${HOME}/.claude-personal" ]]; then
+  alias pclaude='CLAUDE_CONFIG_DIR="${HOME}/.claude-personal" claude'
+fi
 
 ## Docker/Podman — interactive shells only (not in profile)
 if _has podman && ! _has docker; then
