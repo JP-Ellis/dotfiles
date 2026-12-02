@@ -8,7 +8,7 @@
     "sessionUrl": false
   },
   "permissions": {
-    "allow": ["Read(~/.claude/plugins/cache/claude-plugins-official/)"],
+    "allow": [],
     "deny": [
       "Bash(rtk cargo * --message-format=*)",
       "Bash(git add -A)",

@@ -42,6 +42,13 @@ link_submodule_dir \
   "claude/skills/diataxis/diataxis-documentation-framework" \
   "$HOME/.claude/skills/diataxis/diataxis-documentation-framework"
 
+# The `claude-personal` package deploys the rest of this skill.
+if [ -d "$HOME/.claude-personal/skills/diataxis" ]; then
+  link_submodule_dir \
+    "claude/skills/diataxis/diataxis-documentation-framework" \
+    "$HOME/.claude-personal/skills/diataxis/diataxis-documentation-framework"
+fi
+
 # MARK: Neovim configuration
 # Neovim writes lazy-lock.json and lazyvim.json into its own config directory, and
 # new plugin files accumulate there. Dotter's per-file recursion would leave those

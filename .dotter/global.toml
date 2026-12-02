@@ -39,6 +39,24 @@
   "claude/skills/diataxis/evals" = "~/.claude/skills/diataxis/evals"
   "claude/skills/diataxis/references" = "~/.claude/skills/diataxis/references"
 
+## A second Claude Code profile for machines whose default `claude` signs in to
+## a work account. The shell defines `pclaude` whenever ~/.claude-personal
+## exists.
+##
+## The entries mirror the `claude` package. Each source runs through a symlink
+## in claude/personal, because dotter rejects one source in two enabled packages.
+[claude-personal]
+  [claude-personal.files]
+  "claude/personal/CLAUDE.md" = "~/.claude-personal/CLAUDE.md"
+  "claude/personal/RTK.md" = "~/.claude-personal/RTK.md"
+  "claude/personal/rules" = "~/.claude-personal/rules"
+  "claude/personal/settings.json" = { target = "~/.claude-personal/settings.json", type = "symbolic" }
+  "claude/personal/skills/secondary-review" = "~/.claude-personal/skills/secondary-review"
+  "claude/personal/skills/tracking-sync" = "~/.claude-personal/skills/tracking-sync"
+  "claude/personal/skills/diataxis/SKILL.md" = "~/.claude-personal/skills/diataxis/SKILL.md"
+  "claude/personal/skills/diataxis/evals" = "~/.claude-personal/skills/diataxis/evals"
+  "claude/personal/skills/diataxis/references" = "~/.claude-personal/skills/diataxis/references"
+
 [direnv]
   [direnv.files]
   "direnv/direnvrc" = "~/.config/direnv/direnvrc"
