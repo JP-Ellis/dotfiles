@@ -64,7 +64,7 @@
 "aqua:koalaman/shellcheck" = "0.12.0"
 "aqua:mvdan/sh" = "3.15.0"
 "aqua:rhysd/actionlint" = "1.7.12"
-"aqua:tombi-toml/tombi" = "1.11.3"
+"aqua:tombi-toml/tombi" = "1.11.4"
 "aqua:trufflesecurity/trufflehog" = "3.100.1"
 "github:bnjbvr/cargo-machete" = "0.10.1"
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.146"
