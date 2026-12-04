@@ -1,19 +1,5 @@
 // Deployed by dotter from ~/.dotfiles/syncthing/claude.stignore.
-// ALLOWLIST: everything is local unless named below. Order is load-bearing —
-// Syncthing takes the first matching line, so the catch-all must come last.
-
-// MARK: Never sync, regardless of what follows
-.credentials.json
-// Remote Control records the live session per machine; sharing it crosses hosts.
-bridge-pointer.json
-
-// MARK: Session state that replicates
-!/projects
-!/projects/**
-!/file-history
-!/file-history/**
-!/session-env
-!/session-env/**
-
-// MARK: Everything else stays on this machine
+// Nothing under ~/.claude replicates. Each Hugvík collector reads
+// ~/.claude/projects as the sessions of its own machine, so a transcript synced
+// from another host is reported as a session of this one.
 **
