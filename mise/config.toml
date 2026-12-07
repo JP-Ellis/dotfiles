@@ -73,7 +73,7 @@
 "aqua:crate-ci/typos" = "1.53.0"
 "github:rvben/rumdl" = "0.3.10"
 "npm:eslint" = "10.16.0"
-"npm:prettier" = "3.10.1"
+"npm:prettier" = "3.10.2"
 "pipx:hatch" = "1.18.2"
 "pipx:yamlfix" = "1.19.1"
 
