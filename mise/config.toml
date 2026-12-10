@@ -87,7 +87,7 @@
 "aqua:aws/aws-cli" = "2.43.6"
 "aqua:aws/session-manager-plugin" = { version = "1.2.835.0", os = ["macos"] }
 # pymsalruntime is binary-only and lags new CPython releases.
-"pipx:azure-cli" = { version = "2.94.0", python = "3.14" }
+"pipx:azure-cli" = { version = "2.94.1", python = "3.14" }
 "github:grafana/gcx" = "1.10.0"
 "vfox:mise-plugins/vfox-gcloud" = "581.0.0"
 
