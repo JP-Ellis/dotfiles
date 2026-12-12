@@ -95,7 +95,7 @@
 "aqua:neovim/neovim" = "0.13.0"
 
 # LLM and AI tools
-"aqua:anthropics/claude-code" = "2.1.345"
+"aqua:anthropics/claude-code" = "2.1.346"
 "github:rtk-ai/rtk" = "v1.3.0"
 "github:ggml-org/llama.cpp" = { version = "latest", version_prefix = "b", prerelease = true }
 
