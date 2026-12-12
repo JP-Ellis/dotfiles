@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-RTK abbreviates command output through a hook, so do not pipe that output through `grep`. Use `rtk bypass` only when you need the untrimmed version. Redirect a slow command to a file in the scratchpad, then search the file. Never re-run a slow command to filter it.
+RTK condenses command output through a hook. Treat the condensed output as the complete result, and do not pipe it through `grep`. A truncated result names its own recovery path. Use `rtk bypass` only when a result is unusable: empty when output was expected, contradicting its exit code, or garbled. Redirect a slow command to a file in the scratchpad, then search the file. Never re-run a slow command to filter it.
 
 ## Writing
 
@@ -14,7 +14,10 @@ Applies to chat, comments, docs, commit messages, PR bodies.
 
 ## Git
 
-- Never push unless asked.
+- Pushing and pull requests depend on who owns the repo:
+  - Personal repos (`JP-Ellis` on GitHub, or `git.jpellis.me`): push and open the PR once the work is ready.
+  - Repos where I contribute often (several of my PRs already merged): push and open the PR as a draft.
+  - Any other repo: ask before pushing.
 - A commit message explains the intent of its own change. Give it the depth it needs — git history outlives any forge.
 - A PR body explains the arc across its commits: the goal, the sequence, the alternatives weighed.
 
@@ -22,4 +25,12 @@ Applies to chat, comments, docs, commit messages, PR bodies.
 
 - Comments and docs describe current behaviour. Give a reason only when it is non-obvious, in one to three lines.
 - Keep history, process and README restatement out of source and docs files. That material belongs in commit messages and PR bodies. A historical reason that constrains present code stays: a compat shim, an upstream workaround.
-- Section markers: `# MARK: Name`.
+- Section markers: `[#|//] MARK: Name`.
+
+## Tests
+
+- Test behaviour a caller can observe. Skip trivial code, framework behaviour and private helpers.
+- Write the fewest tests that would catch a regression. One test per behaviour.
+- Every test exercises real project code. Mock only what the test cannot reach: network, clock, paid or slow services. A test whose subject is mocked tests nothing.
+- Combine cases with the same shape into one table: `pytest.mark.parametrize` with `pytest.param(..., id=...)`, `rstest` `#[case]`, `it.each`.
+- A test explains itself through its name, case ids and assertions. A comment is the last resort.

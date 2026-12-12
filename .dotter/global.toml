@@ -28,7 +28,6 @@
 [claude]
   [claude.files]
   "claude/CLAUDE.md" = "~/.claude/CLAUDE.md"
-  "claude/RTK.md" = "~/.claude/RTK.md"
   "claude/git-config" = "~/.config/git/config.d/claude"
   "claude/git-hooks" = { target = "~/.config/git/hooks", type = "symbolic" }
   "claude/rules" = "~/.claude/rules"
@@ -48,7 +47,6 @@
 [claude-personal]
   [claude-personal.files]
   "claude/personal/CLAUDE.md" = "~/.claude-personal/CLAUDE.md"
-  "claude/personal/RTK.md" = "~/.claude-personal/RTK.md"
   "claude/personal/rules" = "~/.claude-personal/rules"
   "claude/personal/settings.json" = { target = "~/.claude-personal/settings.json", type = "symbolic" }
   "claude/personal/skills/secondary-review" = "~/.claude-personal/skills/secondary-review"
