@@ -5,6 +5,10 @@
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export ZDOTDIR="${XDG_CONFIG_HOME}/zsh"
 
+## environment.d sets GNUPGHOME, but `ssh host command` reads only this file.
+## Without it, gpg falls back to an empty ~/.gnupg and signing fails.
+export GNUPGHOME="${GNUPGHOME:-${XDG_DATA_HOME:-$HOME/.local/share}/gnupg}"
+
 ## Rex renders OSC 8 hyperlinks, but tools that detect support by TERM_PROGRAM
 ## (Claude Code included) don't recognise it.
 [[ $TERM_PROGRAM == rex ]] && export FORCE_HYPERLINK=1
