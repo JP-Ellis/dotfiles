@@ -1,33 +1,21 @@
 #!/bin/sh
-# Stamps the commit with the Claude model that wrote it, then hands off to the
-# repository's own prepare-commit-msg hook.
+# Stamps the commit with every Claude model in the chain of agents that made
+# it, then hands off to the repository's own prepare-commit-msg hook.
 #
-# Claude Code exports CLAUDECODE, CLAUDE_CODE_SESSION_ID and CLAUDE_EFFORT into
-# the shell, but never the model, and its own `attribution.commit` setting is
-# copied into the prompt verbatim without substitution. The session transcript
-# is the only local record of which model actually served the turn, so the
-# trailer is rewritten here from that rather than trusted from the message.
+# One `Assisted-by` trailer is written per agent, from the agent that ran the
+# commit up to the main session. A Haiku subagent of a Sonnet subagent of an
+# Opus main session yields three trailers; Sonnet under Sonnet yields two
+# identical ones.
+#
+# Claude Code exports CLAUDECODE and CLAUDE_CODE_SESSION_ID into the shell, but
+# never the model. Subagents inherit the parent's environment unchanged, so
+# nothing in it identifies the calling agent. The session transcripts and the
+# subagent metadata beside them are the only local record of which agents are
+# running and which model served each.
 
 set -eu
 
 msg_file=$1
-
-claude_model() {
-  [ "${CLAUDECODE:-}" = "1" ] || return 1
-  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || return 1
-
-  for transcript in "$HOME/.claude/projects"/*/"$CLAUDE_CODE_SESSION_ID.jsonl"; do
-    [ -f "$transcript" ] || continue
-    model=$(grep '"type":"assistant"' "$transcript" |
-      sed -n 's/.*"model":"\([^"]*\)".*/\1/p' |
-      tail -n 1)
-    [ -n "$model" ] || continue
-    printf '%s\n' "$model"
-    return 0
-  done
-
-  return 1
-}
 
 chain() {
   local_hook="$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"
@@ -35,26 +23,160 @@ chain() {
   exec "$local_hook" "$@"
 }
 
-# Replayed commits keep the trailer they were written with. Git exports no
+# MARK: Session layout
+#
+# <project>/<session>.jsonl                          main transcript
+# <project>/<session>/subagents/agent-<id>.jsonl     subagent transcript
+# <project>/<session>/subagents/agent-<id>.meta.json subagent metadata
+#
+# Metadata is one line of JSON. It carries `parentAgentId` for nested agents,
+# `requestShape` (foreground or background), the requested `model`, and
+# `"finished":true` once the agent has returned.
+
+find_main_transcript() {
+  [ "${CLAUDECODE:-}" = "1" ] || return 1
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || return 1
+
+  for transcript in "$HOME/.claude/projects"/*/"$CLAUDE_CODE_SESSION_ID.jsonl"; do
+    [ -f "$transcript" ] || continue
+    printf '%s\n' "$transcript"
+    return 0
+  done
+  return 1
+}
+
+transcript_of() {
+  if [ "$1" = main ]; then
+    printf '%s\n' "$main_transcript"
+  else
+    printf '%s\n' "$subagents/agent-$1.jsonl"
+  fi
+}
+
+meta_field() {
+  sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p' "$subagents/agent-$1.meta.json"
+}
+
+parent_of() {
+  parent=$(meta_field "$1" parentAgentId)
+  printf '%s\n' "${parent:-main}"
+}
+
+# Model of the last assistant turn. Anchored on the message object so that a
+# `model` argument inside a tool call is never read as the turn's own model.
+transcript_model() {
+  [ -f "$1" ] || return 1
+  model=$(grep '"type":"assistant"' "$1" |
+    sed -n 's/.*"message":{"model":"\([^"<][^"]*\)".*/\1/p' |
+    tail -n 1)
+  [ -n "$model" ] || return 1
+  printf '%s\n' "$model"
+}
+
+# Turns reach the transcript about half a second after the model emits them, so
+# an agent whose first action is the commit has none recorded yet. Wait for it,
+# then fall back to the requested model, which may be an alias such as `sonnet`.
+agent_model() {
+  file=$(transcript_of "$1")
+  tries=0
+  while [ "$tries" -lt 8 ]; do
+    transcript_model "$file" && return 0
+    sleep 0.25
+    tries=$((tries + 1))
+  done
+  [ "$1" = main ] && return 1
+  model=$(meta_field "$1" model)
+  [ -n "$model" ] || return 1
+  printf '%s\n' "$model"
+}
+
+# MARK: Calling agent
+#
+# The pending tool call is not reliably flushed to the transcript while it
+# runs, so the caller is inferred. Agents without `finished` are running. An
+# agent waiting on a foreground child cannot be running a command. Of the
+# remaining candidates, the one whose transcript changed most recently wins.
+
+calling_agent() {
+  running=""
+  blocked=""
+  for meta in "$subagents"/agent-*.meta.json; do
+    [ -f "$meta" ] || continue
+    grep -q '"finished":true' "$meta" && continue
+    id=$(basename "$meta" .meta.json)
+    id=${id#agent-}
+    running="$running $id"
+    if grep -q '"requestShape":"foreground"' "$meta"; then
+      blocked="$blocked $(parent_of "$id")"
+    fi
+  done
+
+  newest=""
+  newest_id=main
+  for id in main $running; do
+    case " $blocked " in *" $id "*) continue ;; esac
+    file=$(transcript_of "$id")
+    [ -f "$file" ] || continue
+    if [ -z "$newest" ] || [ "$file" -nt "$newest" ]; then
+      newest=$file
+      newest_id=$id
+    fi
+  done
+  printf '%s\n' "$newest_id"
+}
+
+# Prints one model per line, from the calling agent up to the main session. An
+# agent whose model cannot be read inherits its parent's.
+agent_chain_models() {
+  ids=""
+  id=$(calling_agent)
+  depth=0
+  while [ "$id" != main ] && [ "$depth" -lt 32 ]; do
+    ids="$ids $id"
+    id=$(parent_of "$id")
+    depth=$((depth + 1))
+  done
+
+  inherited=$(agent_model main) || return 1
+  models=$inherited
+  reversed=""
+  for id in $ids; do
+    reversed="$id $reversed"
+  done
+  for id in $reversed; do
+    model=$(agent_model "$id") && inherited=$model
+    models="$inherited $models"
+  done
+  # shellcheck disable=SC2086 # split one model per line
+  printf '%s\n' $models
+}
+
+# MARK: Main
+
+# Replayed commits keep the trailers they were written with. Git exports no
 # variable for a rebase or cherry-pick, so detect them by their state files.
 git_dir=$(git rev-parse --git-dir)
 for state in rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
   [ -e "$git_dir/$state" ] && chain "$@"
 done
 
-model=$(claude_model) || chain "$@"
+main_transcript=$(find_main_transcript) || chain "$@"
+subagents="${main_transcript%.jsonl}/subagents"
+models=$(agent_chain_models) || chain "$@"
 
-# Claude may write the placeholder through literally when it does not resolve
-# it, and the placeholder can land outside the trailer block.
-if grep -q '{{claude:model}}' "$msg_file"; then
-  tmp=$(mktemp)
-  sed "s|{{claude:model}}|$model|g" "$msg_file" >"$tmp"
-  mv "$tmp" "$msg_file"
-fi
+# Claude writes its own trailer from `attribution.commit`, sometimes with the
+# placeholder unresolved and sometimes outside the trailer block. Drop every
+# such line and rebuild the set.
+tmp=$(mktemp)
+grep -v '^Assisted-by: Claude Code:' "$msg_file" >"$tmp" || true
+cat "$tmp" >"$msg_file"
+rm -f "$tmp"
 
-git interpret-trailers \
-  --if-exists replace \
-  --trailer "Assisted-by: Claude Code:$model" \
-  --in-place "$msg_file"
+for model in $models; do
+  git interpret-trailers \
+    --if-exists add \
+    --trailer "Assisted-by: Claude Code:$model" \
+    --in-place "$msg_file"
+done
 
 chain "$@"
