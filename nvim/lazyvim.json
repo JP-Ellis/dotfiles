@@ -30,6 +30,7 @@
     "lazyvim.plugins.extras.lang.typst",
     "lazyvim.plugins.extras.lang.yaml",
     "lazyvim.plugins.extras.test.core",
+    "lazyvim.plugins.extras.util.dot",
     "lazyvim.plugins.extras.util.gh",
     "lazyvim.plugins.extras.vscode"
   ],
