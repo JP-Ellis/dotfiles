@@ -131,6 +131,7 @@
   "gpg/systemd/gpg-agent-ssh.socket.conf" = { target = "~/.config/systemd/user/gpg-agent-ssh.socket.d/gnupghome.conf", type = "symbolic", if = "dotter.linux" }
   "gpg/systemd/gpg-agent.socket.conf" = { target = "~/.config/systemd/user/gpg-agent.socket.d/gnupghome.conf", type = "symbolic", if = "dotter.linux" }
 
+  "gpg/launchd/me.jpellis.gnupghome.plist" = { target = "~/Library/LaunchAgents/me.jpellis.gnupghome.plist", type = "symbolic", if = "dotter.macos" }
   "gpg/launchd/me.jpellis.gpg-agent.plist" = { target = "~/Library/LaunchAgents/me.jpellis.gpg-agent.plist", type = "symbolic", if = "dotter.macos" }
 
 [mathematica]
