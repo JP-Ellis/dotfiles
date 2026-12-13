@@ -1,45 +1,50 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["prompt-toolkit>=3.0", "questionary>=2.0", "rich>=13.0"]
+# dependencies = ["prompt-toolkit>=3.0.30", "rich>=13.0"]
 # ///
 """Approve and merge Renovate and Dependabot pull requests in bulk.
 
-Lists every open bot pull request across the configured owners, groups them by
-dependency or by repository, and approves plus auto-merges whichever ones are
-selected.
+Shows a tree of every configured owner with its open bot pull request counts.
+Expanding an owner loads its repositories, and expanding a repository loads its
+pull requests. The ticked pull requests are approved and auto-merged.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
 import json
+import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import threading
 import time
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
-import questionary
+from prompt_toolkit.application import Application
+from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import (
     ConditionalContainer,
     Float,
     FloatContainer,
+    HSplit,
     Layout,
     Window,
 )
 from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame
-from questionary.prompts.common import InquirerControl
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -54,8 +59,17 @@ from rich.table import Table
 
 # MARK: Configuration
 
-OWNERS = ("JP-Ellis", "pactflow", "pact-foundation")
-BOT_AUTHORS = ("app/renovate", "app/dependabot", "app/pactflow-renovate-bot")
+OWNERS = (
+    "JP-Ellis",
+    "pact-foundation",
+    "grafana",
+    "grafana-coding-demos",
+    "grafana-cold-storage",
+    "grafana-experimental",
+    "grafana-knowledge",
+    "grafana-staff-apps",
+)
+BOT_AUTHORS = ("app/renovate", "app/dependabot", "app/renovate-sh-app")
 
 # Merge methods in the order they are tried, paired with the repository field
 # that says whether the method is available.
@@ -65,8 +79,8 @@ MERGE_METHODS = (
     ("mergeCommitAllowed", "--merge"),
 )
 
-# Update kinds that are pre-selected. Anything else — a major bump or an
-# unrecognised update — has to be ticked by hand.
+# Update kinds a repository's "safe" tick picks up. Anything else — a major
+# bump or an unrecognised update — has to be ticked by hand or by "all".
 AUTO_SELECT_BUMPS = frozenset({"minor", "patch", "pin", "digest", "lockfile"})
 
 # Most to least severe, for picking one kind out of a multi-package update.
@@ -82,18 +96,32 @@ BUMP_SEVERITY = (
 
 # Search pages are fetched in parallel by computing the cursor for each offset.
 # GitHub's search cursors are base64 of "cursor:<offset>", which is undocumented
-# but has been stable for years. Small pages keep each request well under
-# GitHub's ~10 s GraphQL deadline, which larger pages hit when run concurrently.
-# The search API returns at most 1000 results.
-PAGE_SIZE = 25
+# but has been stable for years. Computing CI state dominates the cost of a
+# page, and small pages fetched widely in parallel give the best throughput
+# while keeping each request under GitHub's ~10 s GraphQL deadline. A single
+# search returns at most 1000 results, so the sweep splits an owner's pull
+# requests into creation-date ranges below that cap.
+DETAIL_PAGE_SIZE = 25
+SWEEP_PAGE_SIZE = 25
 SEARCH_LIMIT = 1000
+COUNT_BATCH = 20
 FETCH_WORKERS = 16
-FETCH_RETRIES = 2
-TIMED_OUT = re.compile(r"couldn't respond to your request in time|timeout", re.IGNORECASE)
+SWEEP_WORKERS = 48
+EPOCH = int(datetime(2008, 1, 1, tzinfo=UTC).timestamp())
 
-GRAPHQL = """
+TRANSIENT = re.compile(
+    r"couldn't respond to your request in time|timeout|HTTP 50[0-4]|bad gateway",
+    re.IGNORECASE,
+)
+RATE_LIMITED = re.compile(
+    r"submitted too quickly|secondary rate limit|abuse detection|rate limit",
+    re.IGNORECASE,
+)
+RETRIES = 5
+RETRY_GAP = 2.0
+
+DETAIL_GRAPHQL = """
 query($q: String!, $first: Int!, $after: String) {
-  viewer { login }
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     issueCount
     nodes {
@@ -120,6 +148,24 @@ query($q: String!, $first: Int!, $after: String) {
 }
 """
 
+SWEEP_GRAPHQL = """
+query($q: String!, $first: Int!, $after: String) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
+    issueCount
+    nodes {
+      ... on PullRequest {
+        url
+        repository { nameWithOwner }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}
+"""
+
+PASSING_CI = frozenset({"SUCCESS"})
+FAILING_CI = frozenset({"FAILURE", "ERROR"})
+
 console = Console()
 
 
@@ -143,97 +189,270 @@ class PullRequest:
 
     @property
     def failing(self) -> bool:
-        return self.ci in {"FAILURE", "ERROR"} or self.mergeable == "CONFLICTING"
+        return self.ci in FAILING_CI or self.mergeable == "CONFLICTING"
 
     @property
     def default_selected(self) -> bool:
         return self.bump in AUTO_SELECT_BUMPS and not self.failing
 
 
+@dataclass
+class Counts:
+    total: int = 0
+    passing: int = 0
+    failing: int = 0
+
+    def add(self, ci: str) -> None:
+        self.total += 1
+        self.passing += ci in PASSING_CI
+        self.failing += ci in FAILING_CI
+
+
+@dataclass(eq=False)
+class Repo:
+    name: str
+    counts: Counts
+    state: str = "idle"  # idle, loading, loaded, error
+    expanded: bool = False
+    prs: list[PullRequest] = field(default_factory=list)
+    note: str = ""
+    pending_presses: int = 0
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.name}/pulls"
+
+
+@dataclass(eq=False)
+class Owner:
+    login: str
+    counts: Counts
+    state: str = "idle"  # idle, loading, loaded, error
+    expanded: bool = False
+    repos: list[Repo] = field(default_factory=list)
+    note: str = ""
+
+    @property
+    def url(self) -> str:
+        return f"https://github.com/{self.login}"
+
+
 # MARK: GitHub
+
+
+class FetchError(Exception):
+    pass
 
 
 def gh(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
 
 
+def graphql(query: str, **variables: str | int) -> dict:
+    """Run a GraphQL query, retrying timeouts and rate limits with backoff.
+
+    Returns the parsed response, which may hold both data and field errors.
+    """
+    cmd = ["api", "graphql", "-f", f"query={query}"]
+    for name, value in variables.items():
+        cmd += ["-F" if isinstance(value, int) else "-f", f"{name}={value}"]
+
+    for attempt in range(RETRIES + 1):
+        result = gh(*cmd)
+        try:
+            response = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            response = None
+        if response and response.get("data"):
+            return response
+
+        message = result.stderr.strip() or result.stdout.strip()
+        if not (TRANSIENT.search(message) or RATE_LIMITED.search(message)):
+            break
+        if attempt < RETRIES:
+            time.sleep(RETRY_GAP * 2**attempt + random.uniform(0, 1))
+    raise FetchError(message.splitlines()[-1] if message else "gh api graphql failed")
+
+
 def cursor(offset: int) -> str:
     return base64.b64encode(f"cursor:{offset}".encode()).decode()
 
 
-def fetch(
-    owners: tuple[str, ...], progress: Callable[[int, int], None]
-) -> tuple[str, list[dict]]:
-    """Return the viewer's login and every open bot pull request."""
-    query = " ".join(
+def search_query(*qualifiers: str) -> str:
+    return " ".join(
         [
             "is:pr",
             "is:open",
             "draft:false",
             "archived:false",
             *(f"author:{bot}" for bot in BOT_AUTHORS),
-            *(f"owner:{owner}" for owner in owners),
+            *qualifiers,
             # A fixed order keeps pages disjoint while they are fetched at once.
             "sort:created-asc",
         ]
     )
 
-    def page(offset: int) -> dict:
-        cmd = [
-            "api",
-            "graphql",
-            "-f",
-            f"query={GRAPHQL}",
-            "-f",
-            f"q={query}",
-            "-F",
-            f"first={PAGE_SIZE}",
-        ]
-        if offset:
-            cmd += ["-f", f"after={cursor(offset)}"]
-        for _attempt in range(FETCH_RETRIES + 1):
-            result = gh(*cmd)
-            if result.returncode == 0:
-                return json.loads(result.stdout)["data"]
-            if not TIMED_OUT.search(result.stderr):
-                break
-        console.print(f"[red]gh api graphql failed:[/red] {result.stderr.strip()}")
-        sys.exit(1)
 
-    first = page(0)
-    viewer = first["viewer"]["login"]
-    total = first["search"]["issueCount"]
-    if total > SEARCH_LIMIT:
-        console.print(
-            f"[yellow]{total} matching pull requests, but GitHub search only"
-            f" returns the first {SEARCH_LIMIT}.[/yellow]"
-        )
-        total = SEARCH_LIMIT
+def count_fields(queries: list[str]) -> str:
+    return "\n".join(
+        f"q{i}: search(query: {json.dumps(q)}, type: ISSUE, first: 0) {{ issueCount }}"
+        for i, q in enumerate(queries)
+    )
+
+
+def parse_counts(response: dict, size: int) -> list[int | str]:
+    """The result count of each aliased search, or the error that search hit."""
+    errors = {
+        error["path"][0]: error.get("message", "error")
+        for error in response.get("errors", [])
+        if error.get("path")
+    }
+    data = response["data"]
+    return [
+        data[f"q{i}"]["issueCount"] if data.get(f"q{i}") else errors.get(f"q{i}", "error")
+        for i in range(size)
+    ]
+
+
+def counts(queries: list[str]) -> list[int | str]:
+    """The result count of each search, or the error that search hit."""
+    batches = [queries[i : i + COUNT_BATCH] for i in range(0, len(queries), COUNT_BATCH)]
+
+    def run(batch: list[str]) -> list[int | str]:
+        return parse_counts(graphql(f"query {{\n{count_fields(batch)}\n}}"), len(batch))
+
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        return [count for found in pool.map(run, batches) for count in found]
+
+
+def page(query: str, graphql_query: str, size: int, offset: int) -> list[dict]:
+    variables: dict[str, str | int] = {"q": query, "first": size}
+    if offset:
+        variables["after"] = cursor(offset)
+    data = graphql(graphql_query, **variables)["data"]
+    return [node for node in data["search"]["nodes"] if node]
+
+
+def owner_counts(owners: Iterable[str]) -> tuple[str, list[Owner]]:
+    """The viewer's login and every owner's total, in one request.
+
+    Passing and failing counts wait for the sweep: search's status qualifiers
+    only see commit statuses, and miss CI that reports through check runs.
+    """
+    owners = list(owners)
+    queries = [search_query(f"owner:{owner}") for owner in owners]
+    response = graphql(f"query {{\nviewer {{ login }}\n{count_fields(queries)}\n}}")
+
+    rows = []
+    for login, total in zip(owners, parse_counts(response, len(queries)), strict=True):
+        if isinstance(total, str):
+            note = "SSO blocked" if "SAML" in total else total
+            rows.append(Owner(login, Counts(), state="error", note=note))
+        else:
+            rows.append(Owner(login, Counts(total)))
+    return response["data"]["viewer"]["login"], rows
+
+
+def stamp(seconds: int) -> str:
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def date_ranges(owner: str) -> tuple[list[tuple[str, int]], int]:
+    """Split an owner's search into creation-date ranges under the search cap.
+
+    Returns each range's query with its count, and how many pull requests fall
+    in ranges too dense to split further.
+    """
+    pending = [(EPOCH, int(time.time()) + 86400)]
+    done: list[tuple[str, int]] = []
+    overflow = 0
+    while pending:
+        queries = [
+            search_query(f"owner:{owner}", f"created:{stamp(lo)}..{stamp(hi)}")
+            for lo, hi in pending
+        ]
+        found = counts(queries)
+        split = []
+        for (lo, hi), query, count in zip(pending, queries, found, strict=True):
+            if isinstance(count, str):
+                raise FetchError(count)
+            if count <= SEARCH_LIMIT or hi <= lo:
+                if count:
+                    done.append((query, count))
+                overflow += max(0, count - SEARCH_LIMIT)
+            else:
+                # Aim for pieces around half the cap, so one more round usually
+                # settles even an uneven spread.
+                pieces = min(COUNT_BATCH, max(2, -(-count // (SEARCH_LIMIT // 2))))
+                step = max(1, (hi - lo + 1) // pieces)
+                edges = [*range(lo, hi, step)][:pieces] + [hi + 1]
+                split += [(a, b - 1) for a, b in zip(edges, edges[1:], strict=False) if a < b]
+        pending = split
+    return done, overflow
+
+
+def sweep(owner: str) -> tuple[list[Repo], int]:
+    """Per-repository counts for an owner, and how many pull requests are missing."""
+    ranges, overflow = date_ranges(owner)
+    jobs = [
+        (query, offset)
+        for query, count in ranges
+        for offset in range(0, min(count, SEARCH_LIMIT), SWEEP_PAGE_SIZE)
+    ]
+    expected = sum(min(count, SEARCH_LIMIT) for _, count in ranges)
 
     by_url: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=SWEEP_WORKERS) as pool:
+        futures = [
+            pool.submit(page, query, SWEEP_GRAPHQL, SWEEP_PAGE_SIZE, offset)
+            for query, offset in jobs
+        ]
+        failures = 0
+        for future in as_completed(futures):
+            try:
+                for node in future.result():
+                    by_url[node["url"]] = node
+            except FetchError:
+                failures += 1
+    if failures == len(futures) and futures:
+        raise FetchError("every page failed to load")
 
-    def collect(data: dict) -> None:
-        for node in data["search"]["nodes"]:
-            if node:
-                by_url[node["url"]] = node
-        progress(len(by_url), total)
+    repos: dict[str, Counts] = {}
+    for node in by_url.values():
+        repos.setdefault(node["repository"]["nameWithOwner"], Counts()).add(ci_state(node))
+    rows = [Repo(name, tally) for name, tally in repos.items()]
+    rows.sort(key=lambda repo: (-repo.counts.total, repo.name.lower()))
+    return rows, overflow + max(0, expected - len(by_url))
 
-    collect(first)
+
+def details(repo: str, login: str) -> tuple[list[PullRequest], int]:
+    """Every open bot pull request in a repository, and the search's full count."""
+    query = search_query(f"repo:{repo}")
+    variables: dict[str, str | int] = {"q": query, "first": DETAIL_PAGE_SIZE}
+    first = graphql(DETAIL_GRAPHQL, **variables)["data"]["search"]
+    total = first["issueCount"]
+    nodes = [node for node in first["nodes"] if node]
+
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         futures = [
-            pool.submit(page, offset) for offset in range(PAGE_SIZE, total, PAGE_SIZE)
+            pool.submit(page, query, DETAIL_GRAPHQL, DETAIL_PAGE_SIZE, offset)
+            for offset in range(DETAIL_PAGE_SIZE, min(total, SEARCH_LIMIT), DETAIL_PAGE_SIZE)
         ]
         for future in as_completed(futures):
-            collect(future.result())
-    return viewer, list(by_url.values())
+            nodes += future.result()
+
+    unique = {node["url"]: node for node in nodes}
+    prs = sorted(
+        (build(node, login) for node in unique.values()),
+        key=lambda pr: (pr.group, pr.number),
+    )
+    return prs, total
 
 
 # MARK: Classification
 
 CONVENTIONAL = re.compile(r"^\w+(\([^)]*\))?!?:\s*")
-VERSION_PAIR = re.compile(
-    r"`[^`0-9]*([0-9][^`]*)`\s*(?:->|→|=>)\s*`[^`0-9]*([0-9][^`]*)`"
-)
+VERSION_PAIR = re.compile(r"`[^`0-9]*([0-9][^`]*)`\s*(?:->|→|=>)\s*`[^`0-9]*([0-9][^`]*)`")
 BUMP_TITLE = re.compile(r"\bfrom\s+v?([0-9][\w.+-]*)\s+to\s+v?([0-9][\w.+-]*)", re.IGNORECASE)
 LABEL_BUMP = re.compile(r"^(?:semver[-_]?)?(major|minor|patch)$", re.IGNORECASE)
 TRAILING_VERSION = re.compile(
@@ -262,9 +481,7 @@ def table_bumps(body: str) -> list[str]:
                 break
             values = cells(row)
             if len(values) > column:
-                updates.append(
-                    values[column].replace("lockfilemaintenance", "lockfile")
-                )
+                updates.append(values[column].replace("lockfilemaintenance", "lockfile"))
         return updates
     return []
 
@@ -309,23 +526,25 @@ def group_key(title: str) -> str:
     return TRAILING_VERSION.sub("", TRAILING_PATH.sub("", stripped)).strip()
 
 
-def build(node: dict, viewer: str) -> PullRequest:
-    repo = node["repository"]
+def ci_state(node: dict) -> str:
     commits = node["commits"]["nodes"]
     rollup = commits[0]["commit"]["statusCheckRollup"] if commits else None
+    return rollup["state"] if rollup else "NONE"
 
+
+def build(node: dict, login: str) -> PullRequest:
+    repo = node["repository"]
     return PullRequest(
         repo=repo["nameWithOwner"],
         number=node["number"],
         title=CONVENTIONAL.sub("", node["title"]).strip(),
         url=node["url"],
-        ci=rollup["state"] if rollup else "NONE",
+        ci=ci_state(node),
         mergeable=node["mergeable"],
         bump=bump_type(node),
         group=group_key(node["title"]),
         approved=any(
-            review["state"] == "APPROVED"
-            and (review["author"] or {}).get("login") == viewer
+            review["state"] == "APPROVED" and (review["author"] or {}).get("login") == login
             for review in node["reviews"]["nodes"]
         ),
         auto_merge=node["autoMergeRequest"] is not None,
@@ -345,30 +564,34 @@ CI_MARKS = {
     "NONE": ("·", "dim"),
 }
 
-STYLE = questionary.Style(
-    [
-        ("ci-pass", "fg:#28a745"),
-        ("ci-pending", "fg:#d4a017"),
-        ("ci-fail", "fg:#d73a49 bold"),
-        ("bump-major", "fg:#d18616 bold"),
-        ("bump-other", "fg:#6a737d"),
-        ("dim", "fg:#6a737d"),
-        ("separator", "fg:#6a737d bold"),
-        ("frame.border", "fg:#6a737d"),
-        ("help-key", "fg:#0366d6 bold"),
-    ]
+STYLE = Style.from_dict(
+    {
+        "ci-pass": "fg:#28a745",
+        "ci-pending": "fg:#d4a017",
+        "ci-fail": "fg:#d73a49 bold",
+        "bump-major": "fg:#d18616 bold",
+        "bump-other": "fg:#6a737d",
+        "dim": "fg:#6a737d",
+        "owner": "bold",
+        "ticked": "fg:#0366d6 bold",
+        "pointer": "fg:#0366d6 bold",
+        "question": "bold",
+        "warning": "fg:#d4a017",
+        "frame.border": "fg:#6a737d",
+        "help-key": "fg:#0366d6 bold",
+    }
 )
 
 KEYS = (
     ("↑ ↓ / k j", "move"),
-    ("space", "tick or untick, then move down"),
-    ("a", "tick or untick everything"),
-    ("i", "invert every tick"),
+    ("→ / l", "expand, loading it if needed"),
+    ("← / h", "collapse, or jump to the parent row"),
+    ("space", "pull request: tick or untick, then move down"),
+    ("", "repository: cycle none → safe → all → none"),
     ("n", "untick everything"),
-    ("o", "open the highlighted pull request in the browser"),
-    ("h", "hide every pull request from the highlighted repository"),
+    ("o", "open the highlighted row in the browser"),
+    ("x", "hide the highlighted repository"),
     ("u", "unhide every hidden repository"),
-    ("s", "group by dependency or by repository"),
     ("zt zz zb", "put the highlighted row at the top, centre, or bottom"),
     ("?", "show or hide this help"),
     ("enter", "approve and merge the ticked pull requests"),
@@ -385,271 +608,430 @@ def help_text() -> list[tuple[str, str]]:
     return lines
 
 
-def customise(
-    question: questionary.Question, rows: list[Row], widths: tuple[int, int]
-) -> None:
-    """Add the help overlay and the untick, browser, and hide-repository keys."""
-    app = question.application
-    control = next(
-        c for c in app.layout.find_all_controls() if isinstance(c, InquirerControl)
-    )
-    app.show_help = False
+def cycle(repo: Repo, ticked: dict[str, PullRequest]) -> None:
+    """Advance a repository's ticks: none → safe → all → none.
 
-    app.layout = Layout(
-        FloatContainer(
-            content=app.layout.container,
-            floats=[
-                Float(
-                    ConditionalContainer(
-                        Frame(Window(FormattedTextControl(help_text)), title="keys"),
-                        filter=Condition(lambda: app.show_help),
-                    )
-                )
-            ],
+    The step follows from what is ticked now, so hand ticks fold in. A
+    repository without safe pull requests goes straight to all.
+    """
+    current = [pr for pr in repo.prs if pr.url in ticked]
+    safe = [pr for pr in repo.prs if pr.default_selected]
+    for pr in repo.prs:
+        ticked.pop(pr.url, None)
+    if not current and safe:
+        chosen = safe
+    elif len(current) < len(repo.prs):
+        chosen = repo.prs
+    else:
+        chosen = []
+    ticked.update((pr.url, pr) for pr in chosen)
+
+
+Row = Owner | Repo | PullRequest | str
+
+
+class Tree:
+    """The owner → repository → pull request browser."""
+
+    def __init__(self, owners: list[Owner], login: str) -> None:
+        self.owners = owners
+        self.login = login
+        self.ticked: dict[str, PullRequest] = {}
+        self.hidden: set[str] = set()
+        self.loads = 0
+        self.message = ""
+        self.show_help = False
+        self.pointed: Row = owners[0]
+        self.index = 0
+        self.executor = ThreadPoolExecutor(max_workers=4)
+
+        self.control = FormattedTextControl(
+            self.text,
+            focusable=True,
+            show_cursor=False,
+            get_cursor_position=lambda: Point(0, self.index),
         )
-    )
-
-    bindings = app.key_bindings
-
-    @bindings.add("?", eager=True)
-    def _toggle_help(_event):
-        app.show_help = not app.show_help
-
-    @bindings.add("n", eager=True)
-    def _untick_all(_event):
-        control.selected_options.clear()
-
-    @bindings.add(" ", eager=True)
-    def _toggle_and_advance(_event):
-        """Tick or untick, then step to the next row so a run of rows can be
-        toggled by holding space. Stops on the last row instead of wrapping."""
-        value = control.get_pointed_at().value
-        if value in control.selected_options:
-            control.selected_options.remove(value)
-        else:
-            control.selected_options.append(value)
-
-        rows_below = range(control.pointed_at + 1, len(control.choices))
-        control.pointed_at = next(
-            (
-                i
-                for i in rows_below
-                if not isinstance(control.choices[i], questionary.Separator)
+        self.window = Window(self.control, always_hide_cursor=True)
+        header = Window(FormattedTextControl(self.header), height=1)
+        self.app: Application[list[PullRequest] | None] = Application(
+            layout=Layout(
+                FloatContainer(
+                    content=HSplit([header, self.window]),
+                    floats=[
+                        Float(
+                            ConditionalContainer(
+                                Frame(Window(FormattedTextControl(help_text)), title="keys"),
+                                filter=Condition(lambda: self.show_help),
+                            )
+                        )
+                    ],
+                ),
+                focused_element=self.window,
             ),
-            control.pointed_at,
+            key_bindings=self.bindings(),
+            style=STYLE,
+            full_screen=False,
+            erase_when_done=True,
         )
 
-    @bindings.add("o", eager=True)
-    def _open(_event):
-        pointed = control.get_pointed_at()
-        if isinstance(pointed.value, PullRequest):
-            webbrowser.open(pointed.value.url)
+    # MARK: Rows
 
-    hidden: set[str] = set()
-    mode = 0
+    def rows(self) -> list[Row]:
+        """Every visible row. Strings are notes under an expanded row."""
+        rows: list[Row] = []
+        for owner in self.owners:
+            rows.append(owner)
+            if not owner.expanded:
+                continue
+            if owner.state == "loading":
+                rows.append("loading repositories…")
+                continue
+            hidden = 0
+            for repo in owner.repos:
+                if repo.name in self.hidden:
+                    hidden += 1
+                    continue
+                rows.append(repo)
+                if not repo.expanded:
+                    continue
+                if repo.state == "loading":
+                    rows.append("loading pull requests…")
+                rows.extend(repo.prs)
+            if hidden:
+                plural = "repository" if hidden == 1 else "repositories"
+                rows.append(f"{hidden} {plural} hidden — u to unhide")
+        return rows
 
-    def rebuild() -> None:
-        pointed = control.get_pointed_at().value
-        control.choices = listing(rows, hidden, widths, mode)
-        control.selected_options[:] = [
-            value
-            for value in control.selected_options
-            if not (isinstance(value, PullRequest) and value.repo in hidden)
+    def locate(self, rows: list[Row]) -> None:
+        """Keep the cursor on the pointed row, or near where it used to be."""
+        for index, row in enumerate(rows):
+            if row is self.pointed:
+                self.index = index
+                return
+        self.index = min(self.index, len(rows) - 1)
+        order = [*range(self.index, -1, -1), *range(self.index + 1, len(rows))]
+        self.index = next((i for i in order if not isinstance(rows[i], str)), 0)
+        self.pointed = rows[self.index]
+
+    def owner_of(self, row: Repo | PullRequest) -> Owner | None:
+        name = row.name if isinstance(row, Repo) else row.repo
+        login = name.split("/")[0]
+        return next((o for o in self.owners if o.login.lower() == login.lower()), None)
+
+    def repo_of(self, pr: PullRequest) -> Repo | None:
+        owner = self.owner_of(pr)
+        return next((r for r in owner.repos if r.name == pr.repo), None) if owner else None
+
+    # MARK: Rendering
+
+    def header(self) -> list[tuple[str, str]]:
+        parts = [
+            ("class:question", "Approve and merge which pull requests?"),
+            ("class:dim", "  (? for keys)"),
+        ]
+        if self.ticked:
+            parts.append(("class:ticked", f"  {len(self.ticked)} ticked"))
+        if self.loads:
+            parts.append(
+                ("class:warning", f"  waiting on {self.loads} load{'s' if self.loads > 1 else ''}")
+            )
+        if self.message:
+            parts.append(("class:warning", f"  {self.message}"))
+        return parts
+
+    def text(self) -> list[tuple[str, str]]:
+        rows = self.rows()
+        self.locate(rows)
+        columns = self.app.output.get_size().columns
+        label_width = max(
+            (
+                len(row.login) if isinstance(row, Owner) else len(row.name) + 6
+                for row in rows
+                if isinstance(row, Owner | Repo)
+            ),
+            default=0,
+        )
+
+        lines: list[tuple[str, str]] = []
+        for index, row in enumerate(rows):
+            cursor = index == self.index
+            lines.append(("class:pointer", "❯ " if cursor else "  "))
+            if isinstance(row, Owner):
+                lines += self.owner_line(row, label_width)
+            elif isinstance(row, Repo):
+                lines += self.repo_line(row, label_width)
+            elif isinstance(row, PullRequest):
+                lines += self.pr_line(row, columns)
+            else:
+                lines.append(("class:dim", f"      {row}"))
+            lines.append(("", "\n"))
+        return lines[:-1]
+
+    @staticmethod
+    def tally(counts: Counts, known: bool = True) -> list[tuple[str, str]]:
+        if not known:
+            return [("", f"{counts.total:>7,}  "), ("class:dim", f"{'✓?':<8}{'✗?':<8}")]
+        return [
+            ("", f"{counts.total:>7,}  "),
+            ("class:ci-pass", f"✓{counts.passing:<7,}"),
+            ("class:ci-fail", f"✗{counts.failing:<7,}"),
         ]
 
-        # Follow the highlighted pull request to wherever it moved to, falling
-        # back to the row it used to sit on once it is hidden.
-        index = next(
-            (
-                i
-                for i, entry in enumerate(control.choices)
-                if not isinstance(entry, questionary.Separator)
-                and entry.value is pointed
-            ),
-            min(control.pointed_at, len(control.choices) - 1),
-        )
+    def owner_line(self, owner: Owner, width: int) -> list[tuple[str, str]]:
+        arrow = "▾" if owner.expanded else "▸"
+        line = [("class:owner", f"{arrow} {owner.login:<{width}}")]
+        if owner.state == "error":
+            return [*line, ("class:ci-fail", f"  {owner.note}")]
+        line += self.tally(owner.counts, known=owner.state == "loaded")
+        if owner.state == "loading":
+            line.append(("class:dim", "loading…"))
+        elif owner.note:
+            line.append(("class:warning", owner.note))
+        return line
 
-        # Land the cursor on the nearest row that is not a group header.
-        order = [*range(index, len(control.choices)), *range(index - 1, -1, -1)]
-        control.pointed_at = next(
-            (
-                i
-                for i in order
-                if not isinstance(control.choices[i], questionary.Separator)
-            ),
-            index,
-        )
+    def repo_line(self, repo: Repo, width: int) -> list[tuple[str, str]]:
+        ticked = sum(pr.url in self.ticked for pr in repo.prs)
+        if not ticked:
+            box = "[ ]"
+        elif ticked == len(repo.prs):
+            box = "[x]"
+        else:
+            box = "[-]"
+        arrow = "▾" if repo.expanded else "▸"
+        line = [
+            ("", "  "),
+            ("class:ticked" if ticked else "", f"{box} "),
+            ("", f"{arrow} {repo.name:<{width - 6}}"),
+            *self.tally(repo.counts),
+        ]
+        if repo.state == "loading":
+            line.append(("class:dim", "loading…"))
+        elif repo.note:
+            line.append(("class:ci-fail" if repo.state == "error" else "class:warning", repo.note))
+        return line
 
-    @bindings.add("h", eager=True)
-    def _hide(_event):
-        pointed = control.get_pointed_at()
-        if not isinstance(pointed.value, PullRequest):
+    def pr_line(self, pr: PullRequest, columns: int) -> list[tuple[str, str]]:
+        mark, mark_style = CI_MARKS.get(pr.ci, ("?", "dim"))
+        if pr.mergeable == "CONFLICTING":
+            mark, mark_style = "⚠", "ci-fail"
+        ticked = pr.url in self.ticked
+        number = f"#{pr.number}"
+        width = max(10, columns - 32)
+        title = pr.title if len(pr.title) <= width else pr.title[: width - 1] + "…"
+        return [
+            ("", "    "),
+            ("class:ticked" if ticked else "", "[x] " if ticked else "[ ] "),
+            (f"class:{mark_style}", f"{mark} "),
+            ("class:bump-major" if pr.bump == "major" else "class:bump-other", f"{pr.bump:<9}"),
+            ("class:dim", f"{number:<7} "),
+            ("", title),
+        ]
+
+    # MARK: Loading
+
+    def load(
+        self, work: Callable[[], Any], apply: Callable[[Any], None], fail: Callable[[str], None]
+    ) -> None:
+        """Run a fetch off the event loop, then apply its result on the loop."""
+        self.loads += 1
+
+        async def task() -> None:
+            try:
+                result = await asyncio.get_running_loop().run_in_executor(self.executor, work)
+            except FetchError as error:
+                fail(str(error))
+            except Exception as error:  # noqa: BLE001 — surfaced on the row
+                fail(f"{type(error).__name__}: {error}")
+            else:
+                apply(result)
+            finally:
+                self.loads -= 1
+                self.app.invalidate()
+
+        self.app.create_background_task(task())
+
+    def load_owner(self, owner: Owner) -> None:
+        if owner.state != "idle":
             return
+        owner.state = "loading"
 
-        # Hiding the last visible repository would leave nothing to point at.
-        candidate = hidden | {pointed.value.repo}
-        if any(pr.repo not in candidate for pr, _ in rows):
-            hidden.add(pointed.value.repo)
-            rebuild()
+        def apply(result: tuple[list[Repo], int]) -> None:
+            owner.repos, missing = result
+            owner.state = "loaded"
+            owner.counts.passing = sum(repo.counts.passing for repo in owner.repos)
+            owner.counts.failing = sum(repo.counts.failing for repo in owner.repos)
+            if missing:
+                owner.note = f"partial: {missing:,} missing"
 
-    @bindings.add("u", eager=True)
-    def _unhide(_event):
-        hidden.clear()
-        rebuild()
+        def fail(message: str) -> None:
+            owner.state, owner.note = "error", message
 
-    @bindings.add("s", eager=True)
-    def _regroup(_event):
-        nonlocal mode
-        mode = 1 - mode
-        rebuild()
+        self.load(lambda: sweep(owner.login), apply, fail)
 
-    window = next(
-        w for w in app.layout.walk() if isinstance(w, Window) and w.content is control
-    )
-
-    def scroll(line: Callable[[int], int]) -> None:
-        """Put the highlighted row on the line the callback picks."""
-        info = window.render_info
-        if info is None:
+    def load_repo(self, repo: Repo) -> None:
+        if repo.state != "idle":
             return
-        limit = max(0, len(control.choices) - info.window_height)
-        window.vertical_scroll = max(0, min(line(info.window_height), limit))
+        repo.state = "loading"
 
-    @bindings.add("z", "t")
-    def _to_top(_event):
-        scroll(lambda _height: control.pointed_at)
+        def apply(result: tuple[list[PullRequest], int]) -> None:
+            repo.prs, total = result
+            repo.state = "loaded"
+            repo.counts = Counts()
+            for pr in repo.prs:
+                repo.counts.add(pr.ci)
+            if total > len(repo.prs):
+                repo.note = f"showing {len(repo.prs):,} of {total:,}"
+                repo.counts.total = total
+            for _ in range(repo.pending_presses):
+                cycle(repo, self.ticked)
+            repo.pending_presses = 0
 
-    @bindings.add("z", "z")
-    def _to_centre(_event):
-        scroll(lambda height: control.pointed_at - height // 2)
+        def fail(message: str) -> None:
+            repo.state, repo.note = "error", message
+            repo.pending_presses = 0
 
-    @bindings.add("z", "b")
-    def _to_bottom(_event):
-        scroll(lambda height: control.pointed_at - height + 1)
+        self.load(lambda: details(repo.name, self.login), apply, fail)
+
+    # MARK: Keys
+
+    def bindings(self) -> KeyBindings:
+        kb = KeyBindings()
+
+        def move(step: int) -> None:
+            self.message = ""
+            rows = self.rows()
+            index = self.index + step
+            while 0 <= index < len(rows) and isinstance(rows[index], str):
+                index += step
+            if 0 <= index < len(rows):
+                self.index, self.pointed = index, rows[index]
+
+        @kb.add("up")
+        @kb.add("k")
+        def _up(_event):
+            move(-1)
+
+        @kb.add("down")
+        @kb.add("j")
+        def _down(_event):
+            move(1)
+
+        @kb.add("right")
+        @kb.add("l")
+        def _expand(_event):
+            row = self.pointed
+            if isinstance(row, Owner) and row.state != "error":
+                row.expanded = True
+                self.load_owner(row)
+            elif isinstance(row, Repo):
+                row.expanded = True
+                self.load_repo(row)
+
+        @kb.add("left")
+        @kb.add("h")
+        def _collapse(_event):
+            row = self.pointed
+            if isinstance(row, Owner | Repo) and row.expanded:
+                row.expanded = False
+            elif isinstance(row, Repo):
+                self.pointed = self.owner_of(row) or row
+            elif isinstance(row, PullRequest):
+                self.pointed = self.repo_of(row) or row
+
+        @kb.add(" ", eager=True)
+        def _tick(_event):
+            row = self.pointed
+            if isinstance(row, PullRequest):
+                if self.ticked.pop(row.url, None) is None:
+                    self.ticked[row.url] = row
+                move(1)
+            elif isinstance(row, Repo):
+                if row.state == "loaded":
+                    cycle(row, self.ticked)
+                elif row.state != "error":
+                    row.pending_presses += 1
+                    self.load_repo(row)
+
+        @kb.add("n", eager=True)
+        def _untick_all(_event):
+            self.ticked.clear()
+            for owner in self.owners:
+                for repo in owner.repos:
+                    repo.pending_presses = 0
+
+        @kb.add("o", eager=True)
+        def _open(_event):
+            row = self.pointed
+            if not isinstance(row, str):
+                webbrowser.open(row.url)
+
+        @kb.add("x", eager=True)
+        def _hide(_event):
+            row = self.pointed
+            name = row.name if isinstance(row, Repo) else getattr(row, "repo", None)
+            if name is None:
+                return
+            self.hidden.add(name)
+            self.ticked = {url: pr for url, pr in self.ticked.items() if pr.repo != name}
+            for owner in self.owners:
+                for repo in owner.repos:
+                    if repo.name == name:
+                        repo.pending_presses = 0
+
+        @kb.add("u", eager=True)
+        def _unhide(_event):
+            self.hidden.clear()
+
+        @kb.add("?", eager=True)
+        def _toggle_help(_event):
+            self.show_help = not self.show_help
+
+        def scroll(line: Callable[[int], int]) -> None:
+            info = self.window.render_info
+            if info is None:
+                return
+            limit = max(0, len(self.rows()) - info.window_height)
+            self.window.vertical_scroll = max(0, min(line(info.window_height), limit))
+
+        @kb.add("z", "t")
+        def _to_top(_event):
+            scroll(lambda _height: self.index)
+
+        @kb.add("z", "z")
+        def _to_centre(_event):
+            scroll(lambda height: self.index - height // 2)
+
+        @kb.add("z", "b")
+        def _to_bottom(_event):
+            scroll(lambda height: self.index - height + 1)
+
+        @kb.add("enter")
+        def _submit(event):
+            if self.loads:
+                self.message = "still loading — try again once done"
+                return
+            event.app.exit(result=list(self.ticked.values()))
+
+        @kb.add("c-c")
+        def _abort(event):
+            event.app.exit(result=None)
+
+        return kb
+
+    def run(self) -> list[PullRequest] | None:
+        """The ticked pull requests, or None when aborted."""
+        result = self.app.run()
+        if result is None and self.loads:
+            # Pool threads are joined at interpreter exit, which would hold an
+            # abort until a running sweep finishes.
+            sys.stdout.flush()
+            os._exit(130)
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        return result
 
 
-def title(pr: PullRequest, repo_width: int, title_width: int, indent: bool) -> list[Any]:
-    mark, mark_style = CI_MARKS.get(pr.ci, ("?", "dim"))
-    if pr.mergeable == "CONFLICTING":
-        mark, mark_style = "⚠", "ci-fail"
-
-    width = title_width - (2 if indent else 0)
-    text = pr.title if len(pr.title) <= width else pr.title[: width - 1] + "…"
-    slug = f"{pr.repo}#{pr.number}"
-
-    return [
-        ("", "  " if indent else ""),
-        (f"class:{mark_style}", f"{mark} "),
-        (
-            "class:bump-major" if pr.bump == "major" else "class:bump-other",
-            f"{pr.bump:<9}",
-        ),
-        ("class:dim", f"{slug:<{repo_width}}  "),
-        ("", text),
-    ]
-
-
-def choice(pr: PullRequest, repo_width: int, title_width: int) -> questionary.Choice:
-    return questionary.Choice(
-        title=title(pr, repo_width, title_width, indent=False),
-        value=pr,
-        checked=pr.default_selected,
-    )
-
-
-Row = tuple[PullRequest, questionary.Choice]
-
-
-@dataclass(frozen=True)
-class Ordering:
-    """How the listing groups its rows: header key, row order, and a name."""
-
-    key: Callable[[PullRequest], str]
-    sort: Callable[[PullRequest], tuple]
-    name: str
-
-
-ORDERINGS = (
-    Ordering(
-        key=lambda pr: pr.group,
-        sort=lambda pr: (pr.group, pr.repo, pr.number),
-        name="dependency",
-    ),
-    Ordering(
-        key=lambda pr: pr.repo,
-        sort=lambda pr: (pr.repo, pr.group, pr.number),
-        name="repository",
-    ),
-)
-
-
-def listing(
-    rows: list[Row], hidden: set[str], widths: tuple[int, int], mode: int
-) -> list[Any]:
-    """The visible rows, with each repeated key indented under a header."""
-    ordering = ORDERINGS[mode]
-    visible = sorted(
-        (row for row in rows if row[0].repo not in hidden),
-        key=lambda row: ordering.sort(row[0]),
-    )
-
-    counts: dict[str, int] = {}
-    for pr, _ in visible:
-        counts[ordering.key(pr)] = counts.get(ordering.key(pr), 0) + 1
-
-    choices: list[Any] = [
-        questionary.Separator(
-            f"  by {ordering.name} — s to group by {ORDERINGS[1 - mode].name}"
-        )
-    ]
-    if hidden:
-        plural = "repository" if len(hidden) == 1 else "repositories"
-        choices.append(
-            questionary.Separator(f"  {len(hidden)} {plural} hidden — u to unhide")
-        )
-
-    current = None
-    grouped = False
-    for pr, entry in visible:
-        key = ordering.key(pr)
-        block = counts[key] > 1
-        if key != current:
-            first = current is None
-            current = key
-            # A blank line closes the block above, so that the rows following a
-            # header are only ever that header's own.
-            if block:
-                if not first:
-                    choices.append(questionary.Separator(" "))
-                choices.append(questionary.Separator(f"  {key}"))
-            elif grouped:
-                choices.append(questionary.Separator(" "))
-            grouped = block
-
-        entry.title = title(pr, *widths, indent=block)
-        choices.append(entry)
-    return choices
-
-
-def prompt(prs: list[PullRequest]) -> questionary.Question:
-    """Build the checkbox prompt, grouped by dependency and pre-ticked."""
-    repo_width = max(len(f"{pr.repo}#{pr.number}") for pr in prs)
-    title_width = max(24, shutil.get_terminal_size((120, 40)).columns - repo_width - 18)
-    widths = (repo_width, title_width)
-    rows = [(pr, choice(pr, repo_width, title_width)) for pr in prs]
-
-    question = questionary.checkbox(
-        "Approve and merge which pull requests?",
-        choices=listing(rows, set(), widths, mode=0),
-        style=STYLE,
-        instruction="(? for keys)",
-    )
-    customise(question, rows, widths)
-    return question
-
-
-def select(prs: list[PullRequest]) -> list[PullRequest]:
-    return prompt(prs).ask() or []
+def select(owners: list[Owner], login: str) -> list[PullRequest] | None:
+    return Tree(owners, login).run()
 
 
 # MARK: Actions
@@ -660,12 +1042,6 @@ Outcome = tuple[PullRequest, str, str]
 # requests to be made one at a time with a gap between them. Every write goes
 # through mutate(), which enforces that gap and widens it when rejected anyway.
 MUTATION_GAP = 1.0
-RETRIES = 5
-RETRY_GAP = 2.0
-RATE_LIMITED = re.compile(
-    r"submitted too quickly|secondary rate limit|abuse detection|rate limit",
-    re.IGNORECASE,
-)
 
 _pace = threading.Lock()
 _last_write = 0.0
@@ -806,31 +1182,16 @@ def main() -> int:
         help="show what would be approved and merged without doing it",
     )
     args = parser.parse_args()
-    owners = tuple(args.owners) if args.owners else OWNERS
+    logins = tuple(args.owners) if args.owners else OWNERS
 
-    with console.status("Searching for bot pull requests…") as status:
-        viewer, nodes = fetch(
-            owners,
-            lambda count, total: status.update(
-                f"Found {count} of {total} bot pull requests…"
-            ),
-        )
-    prs = sorted(
-        (build(node, viewer) for node in nodes),
-        key=lambda pr: (pr.group, pr.repo, pr.number),
-    )
+    try:
+        with console.status("Counting bot pull requests…"):
+            login, owners = owner_counts(logins)
+    except FetchError as error:
+        console.print(f"[red]gh api graphql failed:[/red] {error}")
+        return 1
 
-    if not prs:
-        console.print("[green]No open Renovate or Dependabot pull requests.[/green]")
-        return 0
-
-    failing = sum(pr.failing for pr in prs)
-    console.print(
-        f"[bold]{len(prs)}[/bold] open bot pull requests across {', '.join(owners)}"
-        + (f" — [red]{failing} failing[/red]" if failing else "")
-    )
-
-    selected = select(prs)
+    selected = select(owners, login)
     if not selected:
         console.print("[dim]Nothing selected.[/dim]")
         return 0
