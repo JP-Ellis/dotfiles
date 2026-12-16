@@ -19,7 +19,15 @@ Applies to chat, comments, docs, commit messages, PR bodies.
   - Repos where I contribute often (several of my PRs already merged): push and open the PR as a draft.
   - Any other repo: ask before pushing.
 - A commit message explains the intent of its own change. Give it the depth it needs — git history outlives any forge.
-- A PR body explains the arc across its commits: the goal, the sequence, the alternatives weighed.
+- A repo's own PR template takes precedence over the style below.
+- PR bodies stay succinct. The diff does the heavy lifting.
+  - Very small PR: a few lines covering what changed and why.
+  - Substantial PR: use these sections, in order:
+    - `Summary`: the high-level change, only what the end user cares about. Dot points work well.
+    - `Breaking Changes`: only when applicable, framed as end-user impact.
+    - `Motivation`: why the change ought to be merged at all.
+    - `Details` (optional): context the diff does not give. Alternatives considered or removed when relevant, and anything the reviewer should look at closely.
+    - `Related`: PRs, issues or commits, including `fixes`/`closes` keywords.
 
 ## Code Style
 
