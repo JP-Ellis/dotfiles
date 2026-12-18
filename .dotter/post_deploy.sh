@@ -62,6 +62,31 @@ link_dir "nvim" "$HOME/.config/nvim"
 
 [ -d "$HOME/.local/share/gnupg" ] && chmod 700 "$HOME/.local/share/gnupg"
 
+# MARK: macOS environment LaunchAgent
+# Re-bootstraps the agent that publishes environment.d to launchd, so a changed
+# .conf reaches newly launched apps without a logout. me.jpellis.gnupghome set
+# GNUPGHOME alone before this agent covered all of environment.d; booting it
+# out clears it from sessions that loaded it before its plist was removed.
+
+bootstrap_environment() {
+  local plist domain
+  plist="$HOME/Library/LaunchAgents/me.jpellis.environment.plist"
+  domain="gui/$(id -u)"
+
+  [ "$(uname -s)" = "Darwin" ] || return 0
+  launchctl bootout "$domain/me.jpellis.gnupghome" 2>/dev/null || true
+
+  if [ ! -f "$plist" ]; then
+    echo "post_deploy: $plist not deployed; skipping LaunchAgent bootstrap" >&2
+    return 0
+  fi
+
+  launchctl bootout "$domain/me.jpellis.environment" 2>/dev/null || true
+  launchctl bootstrap "$domain" "$plist"
+}
+
+bootstrap_environment
+
 # MARK: macOS gpg-agent LaunchAgent
 # Registers the LaunchAgent deployed by the `gpg` package, and retires Apple's
 # ssh-agent job. The latter matters because it declares its socket with

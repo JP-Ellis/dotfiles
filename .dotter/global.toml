@@ -17,6 +17,7 @@
 [bin]
   [bin.files]
   "bin/bot-prs" = { target = "~/.local/bin/bot-prs", type = "symbolic" }
+  "bin/environment-launchd" = { target = "~/.local/bin/environment-launchd", type = "symbolic", if = "dotter.macos" }
   "bin/gpg-agent-launchd" = { target = "~/.local/bin/gpg-agent-launchd", type = "symbolic", if = "dotter.macos" }
   "bin/gpg-refresh" = "~/.local/bin/gpg-refresh"
   "bin/pinentry-auto" = "~/.local/bin/pinentry-auto"
@@ -78,8 +79,13 @@
   "general/profile" = { target = "~/.profile", type = "symbolic" }
   "general/sshconfig" = "~/.ssh/config"
 
+  ## systemd reads environment.d natively on Linux. On macOS a LaunchAgent
+  ## publishes it to the launchd session for GUI apps.
+  "general/launchd/me.jpellis.environment.plist" = { target = "~/Library/LaunchAgents/me.jpellis.environment.plist", type = "symbolic", if = "dotter.macos" }
+
   "general/environment.d/10-applications.conf" = "~/.config/environment.d/10-applications.conf"
   "general/environment.d/10-xdg.conf" = "~/.config/environment.d/10-xdg.conf"
+  "general/environment.d/20-mise.conf" = "~/.config/environment.d/20-mise.conf"
   "general/environment.d/90-aws.conf" = "~/.config/environment.d/90-aws.conf"
   "general/environment.d/90-bundle.conf" = "~/.config/environment.d/90-bundle.conf"
   "general/environment.d/90-calc.conf" = "~/.config/environment.d/90-calc.conf"
@@ -131,7 +137,6 @@
   "gpg/systemd/gpg-agent-ssh.socket.conf" = { target = "~/.config/systemd/user/gpg-agent-ssh.socket.d/gnupghome.conf", type = "symbolic", if = "dotter.linux" }
   "gpg/systemd/gpg-agent.socket.conf" = { target = "~/.config/systemd/user/gpg-agent.socket.d/gnupghome.conf", type = "symbolic", if = "dotter.linux" }
 
-  "gpg/launchd/me.jpellis.gnupghome.plist" = { target = "~/Library/LaunchAgents/me.jpellis.gnupghome.plist", type = "symbolic", if = "dotter.macos" }
   "gpg/launchd/me.jpellis.gpg-agent.plist" = { target = "~/Library/LaunchAgents/me.jpellis.gpg-agent.plist", type = "symbolic", if = "dotter.macos" }
 
 [mathematica]
