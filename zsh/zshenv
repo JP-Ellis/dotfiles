@@ -9,6 +9,11 @@ export ZDOTDIR="${XDG_CONFIG_HOME}/zsh"
 ## Without it, gpg falls back to an empty ~/.gnupg and signing fails.
 export GNUPGHOME="${GNUPGHOME:-${XDG_DATA_HOME:-$HOME/.local/share}/gnupg}"
 
+## Non-interactive zsh (`ssh host command`, `zsh -c` from an editor) never
+## reaches `mise activate`, so mise-managed tools resolve through the shims.
+typeset -U path
+path=("${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims" $path)
+
 ## Rex renders OSC 8 hyperlinks, but tools that detect support by TERM_PROGRAM
 ## (Claude Code included) don't recognise it.
 [[ $TERM_PROGRAM == rex ]] && export FORCE_HYPERLINK=1

@@ -3,19 +3,25 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>me.jpellis.gnupghome</string>
+  <string>me.jpellis.environment</string>
 
   <!-- GUI apps (Obsidian, Emacs.app) do not inherit the shell environment.
-       Without GNUPGHOME they use the empty ~/.gnupg and git fails to sign.
+       This publishes ~/.config/environment.d to the launchd session instead.
        Wrapped in a shell so $HOME resolves. -->
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>exec /bin/launchctl setenv GNUPGHOME "$HOME/.local/share/gnupg"</string>
+    <string>exec "$HOME/.local/bin/environment-launchd"</string>
   </array>
 
   <key>RunAtLoad</key>
   <true/>
+
+  <!-- A login job that fails is otherwise silent. -->
+  <key>StandardOutPath</key>
+  <string>/tmp/me.jpellis.environment.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/me.jpellis.environment.log</string>
 </dict>
 </plist>

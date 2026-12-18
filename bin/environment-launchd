@@ -1,0 +1,37 @@
+#!/bin/sh
+## Login job (me.jpellis.environment) that publishes ~/.config/environment.d to
+## the launchd user session. It stands in for systemd's environment-d-generator,
+## so apps started from the Dock or Finder see the same variables as a shell.
+##
+## Each assignment in the .conf files is evaluated with sh, in file order, then
+## handed to `launchctl setenv`. Only processes launched afterwards see the
+## result; a running app keeps its environment until restarted.
+set -eu
+
+## Start from launchd's own default. A re-run would otherwise inherit the PATH
+## it published last time and prepend the same entries again.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+## Matches ~/.profile, so confs that reference $TMPDIR expand the same way.
+TMPDIR="/tmp/$(id -un)"
+
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/environment.d"
+[ -d "$dir" ] || exit 0
+
+names=""
+value=""
+for conf in "$dir"/*.conf; do
+  [ -f "$conf" ] || continue
+  set -a
+  # shellcheck disable=SC1090
+  . "$conf"
+  set +a
+  names="$names $(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$conf")"
+done
+
+# shellcheck disable=SC2086 # word-splits the collected names
+for name in $(printf '%s\n' $names | sort -u); do
+  eval "value=\${$name}"
+  launchctl setenv "$name" "$value"
+done
