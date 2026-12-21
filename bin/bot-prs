@@ -29,11 +29,13 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Any
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
+from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import (
     ConditionalContainer,
@@ -391,7 +393,7 @@ def date_ranges(owner: str) -> tuple[list[tuple[str, int]], int]:
                 pieces = min(COUNT_BATCH, max(2, -(-count // (SEARCH_LIMIT // 2))))
                 step = max(1, (hi - lo + 1) // pieces)
                 edges = [*range(lo, hi, step)][:pieces] + [hi + 1]
-                split += [(a, b - 1) for a, b in zip(edges, edges[1:], strict=False) if a < b]
+                split += [(a, b - 1) for a, b in pairwise(edges) if a < b]
         pending = split
     return done, overflow
 
@@ -621,9 +623,9 @@ KEYS = (
 )
 
 
-def help_text() -> list[tuple[str, str]]:
+def help_text() -> StyleAndTextTuples:
     width = max(len(key) for key, _ in KEYS)
-    lines: list[tuple[str, str]] = []
+    lines: StyleAndTextTuples = []
     for index, (key, description) in enumerate(KEYS):
         lines.append(("class:help-key", f"{key:>{width}}"))
         lines.append(("", f"  {description}" + ("\n" if index < len(KEYS) - 1 else "")))
@@ -750,7 +752,7 @@ class Tree:
 
     # MARK: Rendering
 
-    def header(self) -> list[tuple[str, str]]:
+    def header(self) -> StyleAndTextTuples:
         parts = [
             ("class:question", "Approve and merge which pull requests?"),
             ("class:dim", "  (? for keys)"),
@@ -765,7 +767,7 @@ class Tree:
             parts.append(("class:warning", f"  {self.message}"))
         return parts
 
-    def text(self) -> list[tuple[str, str]]:
+    def text(self) -> StyleAndTextTuples:
         rows = self.rows()
         self.locate(rows)
         columns = self.app.output.get_size().columns
@@ -778,7 +780,7 @@ class Tree:
             default=0,
         )
 
-        lines: list[tuple[str, str]] = []
+        lines: StyleAndTextTuples = []
         for index, row in enumerate(rows):
             cursor = index == self.index
             lines.append(("class:pointer", "❯ " if cursor else "  "))
@@ -794,7 +796,7 @@ class Tree:
         return lines[:-1]
 
     @staticmethod
-    def tally(counts: Counts, known: bool = True) -> list[tuple[str, str]]:
+    def tally(counts: Counts, known: bool = True) -> StyleAndTextTuples:
         if not known:
             return [("", f"{counts.total:>7,}  "), ("class:dim", f"{'✓?':<8}{'✗?':<8}")]
         return [
@@ -803,9 +805,9 @@ class Tree:
             ("class:ci-fail", f"✗{counts.failing:<7,}"),
         ]
 
-    def owner_line(self, owner: Owner, width: int) -> list[tuple[str, str]]:
+    def owner_line(self, owner: Owner, width: int) -> StyleAndTextTuples:
         arrow = "▾" if owner.expanded else "▸"
-        line = [("class:owner", f"{arrow} {owner.login:<{width}}")]
+        line: StyleAndTextTuples = [("class:owner", f"{arrow} {owner.login:<{width}}")]
         if owner.state == "error":
             return [*line, ("class:ci-fail", f"  {owner.note}")]
         line += self.tally(owner.counts, known=owner.state == "loaded")
@@ -815,7 +817,7 @@ class Tree:
             line.append(("class:warning", owner.note))
         return line
 
-    def repo_line(self, repo: Repo, width: int) -> list[tuple[str, str]]:
+    def repo_line(self, repo: Repo, width: int) -> StyleAndTextTuples:
         ticked = sum(pr.url in self.ticked for pr in repo.prs)
         if not ticked:
             box = "[ ]"
@@ -836,7 +838,7 @@ class Tree:
             line.append(("class:ci-fail" if repo.state == "error" else "class:warning", repo.note))
         return line
 
-    def pr_line(self, pr: PullRequest, columns: int) -> list[tuple[str, str]]:
+    def pr_line(self, pr: PullRequest, columns: int) -> StyleAndTextTuples:
         mark, mark_style = CI_MARKS.get(pr.ci, ("?", "dim"))
         if pr.mergeable == "CONFLICTING":
             mark, mark_style = "⚠", "ci-fail"
