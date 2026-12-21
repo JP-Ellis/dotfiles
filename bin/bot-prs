@@ -7,7 +7,8 @@
 
 Shows a tree of every configured owner with its open bot pull request counts.
 Expanding an owner loads its repositories, and expanding a repository loads its
-pull requests. The ticked pull requests are approved and auto-merged.
+pull requests. Owners with few pull requests have every one loaded in the
+background on start. The ticked pull requests are approved and auto-merged.
 """
 
 from __future__ import annotations
@@ -106,7 +107,11 @@ SWEEP_PAGE_SIZE = 25
 SEARCH_LIMIT = 1000
 COUNT_BATCH = 20
 FETCH_WORKERS = 16
+PREFETCH_WORKERS = 2
 SWEEP_WORKERS = 48
+# Owners with at most this many pull requests are loaded in full on start, by
+# one owner-wide search that replaces the sweep and every per-repository search.
+PREFETCH_LIMIT = 500
 EPOCH = int(datetime(2008, 1, 1, tzinfo=UTC).timestamp())
 
 TRANSIENT = re.compile(
@@ -425,9 +430,8 @@ def sweep(owner: str) -> tuple[list[Repo], int]:
     return rows, overflow + max(0, expected - len(by_url))
 
 
-def details(repo: str, login: str) -> tuple[list[PullRequest], int]:
-    """Every open bot pull request in a repository, and the search's full count."""
-    query = search_query(f"repo:{repo}")
+def details(query: str, login: str) -> tuple[list[PullRequest], int]:
+    """Every pull request a search finds, and the search's full count."""
     variables: dict[str, str | int] = {"q": query, "first": DETAIL_PAGE_SIZE}
     first = graphql(DETAIL_GRAPHQL, **variables)["data"]["search"]
     total = first["issueCount"]
@@ -447,6 +451,24 @@ def details(repo: str, login: str) -> tuple[list[PullRequest], int]:
         key=lambda pr: (pr.group, pr.number),
     )
     return prs, total
+
+
+def prefetch(owner: str, login: str) -> tuple[list[Repo], int]:
+    """Every repository of an owner with its pull requests loaded, and how many
+    pull requests are missing."""
+    prs, total = details(search_query(f"owner:{owner}"), login)
+    by_repo: dict[str, list[PullRequest]] = {}
+    for pr in prs:
+        by_repo.setdefault(pr.repo, []).append(pr)
+
+    rows = []
+    for name, group in by_repo.items():
+        tally = Counts()
+        for pr in group:
+            tally.add(pr.ci)
+        rows.append(Repo(name, tally, state="loaded", prs=group))
+    rows.sort(key=lambda repo: (-repo.counts.total, repo.name.lower()))
+    return rows, max(0, total - len(prs))
 
 
 # MARK: Classification
@@ -633,17 +655,21 @@ Row = Owner | Repo | PullRequest | str
 class Tree:
     """The owner → repository → pull request browser."""
 
-    def __init__(self, owners: list[Owner], login: str) -> None:
+    def __init__(self, owners: list[Owner], login: str, prefetch_limit: int) -> None:
         self.owners = owners
         self.login = login
+        self.prefetch_limit = prefetch_limit
         self.ticked: dict[str, PullRequest] = {}
         self.hidden: set[str] = set()
         self.loads = 0
+        self.prefetches = 0
         self.message = ""
         self.show_help = False
         self.pointed: Row = owners[0]
         self.index = 0
         self.executor = ThreadPoolExecutor(max_workers=4)
+        # Kept apart so background loads never queue ahead of a requested one.
+        self.prefetcher = ThreadPoolExecutor(max_workers=PREFETCH_WORKERS)
 
         self.control = FormattedTextControl(
             self.text,
@@ -830,14 +856,25 @@ class Tree:
     # MARK: Loading
 
     def load(
-        self, work: Callable[[], Any], apply: Callable[[Any], None], fail: Callable[[str], None]
+        self,
+        work: Callable[[], Any],
+        apply: Callable[[Any], None],
+        fail: Callable[[str], None],
+        background: bool = False,
     ) -> None:
-        """Run a fetch off the event loop, then apply its result on the loop."""
-        self.loads += 1
+        """Run a fetch off the event loop, then apply its result on the loop.
+
+        Background loads hold no ticks, so they do not block submitting.
+        """
+        executor = self.prefetcher if background else self.executor
+        if background:
+            self.prefetches += 1
+        else:
+            self.loads += 1
 
         async def task() -> None:
             try:
-                result = await asyncio.get_running_loop().run_in_executor(self.executor, work)
+                result = await asyncio.get_running_loop().run_in_executor(executor, work)
             except FetchError as error:
                 fail(str(error))
             except Exception as error:  # noqa: BLE001 — surfaced on the row
@@ -845,12 +882,25 @@ class Tree:
             else:
                 apply(result)
             finally:
-                self.loads -= 1
+                if background:
+                    self.prefetches -= 1
+                else:
+                    self.loads -= 1
                 self.app.invalidate()
 
         self.app.create_background_task(task())
 
-    def load_owner(self, owner: Owner) -> None:
+    def prefetch_all(self) -> None:
+        """Load every owner small enough for one owner-wide search."""
+        for owner in self.owners:
+            if owner.state != "idle" or owner.counts.total > self.prefetch_limit:
+                continue
+            if owner.counts.total == 0:
+                owner.state = "loaded"
+            else:
+                self.load_owner(owner, background=True)
+
+    def load_owner(self, owner: Owner, background: bool = False) -> None:
         if owner.state != "idle":
             return
         owner.state = "loading"
@@ -866,7 +916,15 @@ class Tree:
         def fail(message: str) -> None:
             owner.state, owner.note = "error", message
 
-        self.load(lambda: sweep(owner.login), apply, fail)
+        def fall_back(_message: str) -> None:
+            owner.state = "idle"
+            if owner.expanded:
+                self.load_owner(owner)
+
+        if background:
+            self.load(lambda: prefetch(owner.login, self.login), apply, fall_back, background=True)
+        else:
+            self.load(lambda: sweep(owner.login), apply, fail)
 
     def load_repo(self, repo: Repo) -> None:
         if repo.state != "idle":
@@ -890,7 +948,7 @@ class Tree:
             repo.state, repo.note = "error", message
             repo.pending_presses = 0
 
-        self.load(lambda: details(repo.name, self.login), apply, fail)
+        self.load(lambda: details(search_query(f"repo:{repo.name}"), self.login), apply, fail)
 
     # MARK: Keys
 
@@ -1020,18 +1078,19 @@ class Tree:
 
     def run(self) -> list[PullRequest] | None:
         """The ticked pull requests, or None when aborted."""
-        result = self.app.run()
-        if result is None and self.loads:
+        result = self.app.run(pre_run=self.prefetch_all)
+        if result is None and (self.loads or self.prefetches):
             # Pool threads are joined at interpreter exit, which would hold an
             # abort until a running sweep finishes.
             sys.stdout.flush()
             os._exit(130)
         self.executor.shutdown(wait=False, cancel_futures=True)
+        self.prefetcher.shutdown(wait=False, cancel_futures=True)
         return result
 
 
-def select(owners: list[Owner], login: str) -> list[PullRequest] | None:
-    return Tree(owners, login).run()
+def select(owners: list[Owner], login: str, prefetch_limit: int) -> list[PullRequest] | None:
+    return Tree(owners, login, prefetch_limit).run()
 
 
 # MARK: Actions
@@ -1181,6 +1240,14 @@ def main() -> int:
         action="store_true",
         help="show what would be approved and merged without doing it",
     )
+    parser.add_argument(
+        "--prefetch-limit",
+        type=int,
+        default=PREFETCH_LIMIT,
+        metavar="N",
+        help="load owners with at most N pull requests in full on start; 0 disables"
+        f" (default: {PREFETCH_LIMIT})",
+    )
     args = parser.parse_args()
     logins = tuple(args.owners) if args.owners else OWNERS
 
@@ -1191,7 +1258,7 @@ def main() -> int:
         console.print(f"[red]gh api graphql failed:[/red] {error}")
         return 1
 
-    selected = select(owners, login)
+    selected = select(owners, login, min(args.prefetch_limit, SEARCH_LIMIT))
     if not selected:
         console.print("[dim]Nothing selected.[/dim]")
         return 0
