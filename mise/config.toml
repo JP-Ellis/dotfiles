@@ -71,7 +71,7 @@
 "aqua:casey/just" = "1.60.0"
 "cargo:tokei" = "15.0.0"
 "aqua:crate-ci/typos" = "1.53.0"
-"github:rvben/rumdl" = "0.4.2"
+"github:rvben/rumdl" = "0.4.3"
 "npm:eslint" = "10.17.0"
 "npm:prettier" = "3.10.3"
 "pipx:hatch" = "1.18.2"
