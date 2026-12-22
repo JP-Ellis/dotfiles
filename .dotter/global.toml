@@ -39,6 +39,11 @@
   "claude/skills/diataxis/evals" = "~/.claude/skills/diataxis/evals"
   "claude/skills/diataxis/references" = "~/.claude/skills/diataxis/references"
 
+## Claude Code additions for the default profile on work machines.
+[claude-work]
+  [claude-work.files]
+  "claude/skills/grafana-eng" = "~/.claude/skills/grafana-eng"
+
 ## A second Claude Code profile for machines whose default `claude` signs in to
 ## a work account. The shell defines `pclaude` whenever ~/.claude-personal
 ## exists.

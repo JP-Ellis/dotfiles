@@ -67,8 +67,10 @@
     "ruby-lsp@claude-plugins-official": true,
     "datadog@claude-plugins-official": false,
     "slack@claude-plugins-official": false,
-    "github@claude-plugins-official": false
+    "github@claude-plugins-official": false,
+    "grafana-airbud@synced": false
   },
+  "claudeMdExcludes": ["**/src/grafana/ai-kit/**"],
   "effortLevel": "medium",
   "awaySummaryEnabled": false,
   "dialogExpiry": "never",
