@@ -2,13 +2,20 @@
   {{include_template "claude/settings/shared/head.json"}},
   "hooks": {
     "PreToolUse": [
-      {{include_template "claude/settings/shared/hook-rtk.json"}}{{#if hugvik-port-work}},
-      {{include_template "claude/settings/shared/hugvik-http-work.json"}}{{/if}}
+      {{include_template "claude/settings/shared/hook-rtk.json"}}
+      {{~#if hugvik-port-work}},
+      {{include_template "claude/settings/shared/hugvik-http-work.json"}}
+      {{~/if}}
+
     ],
     "SessionStart": [
-      {{include_template "claude/settings/shared/hook-rex.json"}}{{#if hugvik-port-work}},
-      {{include_template "claude/settings/shared/hugvik-curl-work.json"}}{{/if}}
-    ]{{#if hugvik-port-work}},
+      {{include_template "claude/settings/shared/hook-rex.json"}}
+      {{~#if hugvik-port-work}},
+      {{include_template "claude/settings/shared/hugvik-curl-work.json"}}
+      {{~/if}}
+
+    ]
+    {{~#if hugvik-port-work}},
     "UserPromptSubmit": [
       {{include_template "claude/settings/shared/hugvik-http-work.json"}}
     ],
@@ -32,7 +39,9 @@
     ],
     "SubagentStop": [
       {{include_template "claude/settings/shared/hugvik-http-work.json"}}
-    ]{{/if}}
+    ]
+    {{~/if}}
+
   },
   {{include_template "claude/settings/shared/middle.json"}},
   "enabledPlugins": {

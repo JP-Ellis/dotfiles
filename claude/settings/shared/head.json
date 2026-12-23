@@ -1,7 +1,4 @@
-"env": {
-    "CLAUDE_MODEL": "claude-sonnet-4-6"
-  },
-  "attribution": {
+"attribution": {
     "commit": "Assisted-by: Claude Code:\{{claude:model}}",
     "pr": "",
     "sessionUrl": false
