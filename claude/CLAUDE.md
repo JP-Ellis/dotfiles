@@ -14,6 +14,7 @@ Applies to chat, comments, docs, commit messages, PR bodies.
 
 ## Git
 
+- Stage files by path. `git add -A` is denied.
 - Pushing and pull requests depend on who owns the repo:
   - Personal repos (`JP-Ellis` on GitHub, or `git.jpellis.me`): push and open the PR once the work is ready.
   - Repos where I contribute often (several of my PRs already merged): push and open the PR as a draft.
