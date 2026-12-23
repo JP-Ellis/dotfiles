@@ -59,8 +59,10 @@
 ## a work account. The shell defines `pclaude` whenever ~/.claude-personal
 ## exists.
 ##
-## The entries mirror the `claude` package. Each source runs through a symlink
-## in claude/personal, because dotter rejects one source in two enabled packages.
+## The entries mirror the `claude` package. Each shared source runs through a
+## symlink in claude/personal, because dotter rejects one source in two enabled
+## packages. For the same reason, never enable it together with `claude-home`:
+## both deploy claude/settings/personal.json.
 [claude-personal]
   [claude-personal.files]
   "claude/personal/CLAUDE.md" = "~/.claude-personal/CLAUDE.md"
