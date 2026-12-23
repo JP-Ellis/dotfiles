@@ -1,0 +1,45 @@
+{
+  {{include_template "claude/settings/shared/head.json"}},
+  "hooks": {
+    "PreToolUse": [
+      {{include_template "claude/settings/shared/hook-rtk.json"}}{{#if hugvik-port-personal}},
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}{{/if}}
+    ],
+    "SessionStart": [
+      {{include_template "claude/settings/shared/hook-rex.json"}}{{#if hugvik-port-personal}},
+      {{include_template "claude/settings/shared/hugvik-curl-personal.json"}}{{/if}}
+    ]{{#if hugvik-port-personal}},
+    "UserPromptSubmit": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "PostToolUse": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "Notification": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "Stop": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "StopFailure": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "SessionEnd": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "SubagentStart": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ],
+    "SubagentStop": [
+      {{include_template "claude/settings/shared/hugvik-http-personal.json"}}
+    ]{{/if}}
+  },
+  {{include_template "claude/settings/shared/middle.json"}},
+  "enabledPlugins": {
+    {{include_template "claude/settings/shared/plugins.json"}}
+  },
+  "modelSettings": {
+    {{include_template "claude/settings/shared/models.json"}}
+  },
+  {{include_template "claude/settings/shared/tail.json"}}
+}

@@ -1,0 +1,6 @@
+"worktree": {
+    "baseRef": "fresh"
+  },
+  "allowManagedMcpServersOnly": false,
+  "effortLevel": "medium"
+{{~#if false~}}{{~/if~}}

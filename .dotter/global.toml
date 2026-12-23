@@ -32,16 +32,27 @@
   "claude/git-config" = "~/.config/git/config.d/claude"
   "claude/git-hooks" = { target = "~/.config/git/hooks", type = "symbolic" }
   "claude/rules" = "~/.claude/rules"
-  "claude/settings.json" = { target = "~/.claude/settings.json", type = "symbolic" }
   "claude/skills/secondary-review" = "~/.claude/skills/secondary-review"
   "claude/skills/tracking-sync" = "~/.claude/skills/tracking-sync"
   "claude/skills/diataxis/SKILL.md" = "~/.claude/skills/diataxis/SKILL.md"
   "claude/skills/diataxis/evals" = "~/.claude/skills/diataxis/evals"
   "claude/skills/diataxis/references" = "~/.claude/skills/diataxis/references"
 
+  [claude.variables]
+  ## hugvik collector ports for each settings overlay. Empty means no hooks.
+  hugvik-port-personal = ""
+  hugvik-port-work = ""
+
+## Personal settings for the default profile. Enable exactly one of
+## `claude-home` and `claude-work`: both write ~/.claude/settings.json.
+[claude-home]
+  [claude-home.files]
+  "claude/settings/personal.json" = { target = "~/.claude/settings.json", type = "template" }
+
 ## Claude Code additions for the default profile on work machines.
 [claude-work]
   [claude-work.files]
+  "claude/settings/work.json" = { target = "~/.claude/settings.json", type = "template" }
   "claude/skills/grafana-eng" = "~/.claude/skills/grafana-eng"
 
 ## A second Claude Code profile for machines whose default `claude` signs in to
@@ -54,7 +65,7 @@
   [claude-personal.files]
   "claude/personal/CLAUDE.md" = "~/.claude-personal/CLAUDE.md"
   "claude/personal/rules" = "~/.claude-personal/rules"
-  "claude/personal/settings.json" = { target = "~/.claude-personal/settings.json", type = "symbolic" }
+  "claude/settings/personal.json" = { target = "~/.claude-personal/settings.json", type = "template" }
   "claude/personal/skills/secondary-review" = "~/.claude-personal/skills/secondary-review"
   "claude/personal/skills/tracking-sync" = "~/.claude-personal/skills/tracking-sync"
   "claude/personal/skills/diataxis/SKILL.md" = "~/.claude-personal/skills/diataxis/SKILL.md"
