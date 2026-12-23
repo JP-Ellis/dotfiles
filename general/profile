@@ -74,14 +74,22 @@ fi
 # Pending on the outcome of https://github.com/systemd/systemd/issues/7641
 if [ -d "$HOME/.config/environment.d" ]; then
   set -o allexport
-  if [ -x /usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator ]; then
-    eval "$(systemctl --user show-environment | grep -v '^PATH=')"
+  environment_d_generator=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+  if [ -x "$environment_d_generator" ]; then
+    ## `systemctl --user show-environment` would also import HOME and SHELL. Both
+    ## are wrong when the user manager started before systemd-homed unlocked the
+    ## home.
+    eval "$("$environment_d_generator" | grep -v '^PATH=')"
+    ## gpg-agent-ssh.socket publishes its path to the user manager. It takes
+    ## precedence over an agent inherited from the login.
+    eval "$(systemctl --user show-environment | grep '^SSH_AUTH_SOCK=')"
   else
     for conf in "$HOME/.config/environment.d"/*.conf; do
       # shellcheck disable=SC1090
       . "$conf"
     done
   fi
+  unset environment_d_generator
   set +o allexport
 fi
 
