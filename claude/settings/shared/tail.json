@@ -1,0 +1,13 @@
+"awaySummaryEnabled": false,
+  "dialogExpiry": "never",
+  "tui": "fullscreen",
+  "skipWorkflowUsageWarning": true,
+  "theme": "auto",
+  "editorMode": "vim",
+  "verbose": false,
+  "switchModelsOnFlag": false,
+  "autoContinueAtUsageLimit": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "skipAutoPermissionPrompt": true
+{{~#if false~}}{{~/if~}}

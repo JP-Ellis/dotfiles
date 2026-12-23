@@ -1,0 +1,13 @@
+"code-review@claude-plugins-official": false,
+    "code-simplifier@claude-plugins-official": false,
+    "feature-dev@claude-plugins-official": false,
+    "playwright@claude-plugins-official": false,
+    "pyright-lsp@claude-plugins-official": true,
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true,
+    "ruby-lsp@claude-plugins-official": true,
+    "github@claude-plugins-official": false,
+    "datadog@claude-plugins-official": false,
+    "slack@claude-plugins-official": false
+{{~#if false~}}{{~/if~}}

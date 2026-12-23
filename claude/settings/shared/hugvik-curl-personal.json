@@ -1,0 +1,9 @@
+{
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -o /dev/null --max-time 2 -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:{{hugvik-port-personal}}/hook || true"
+          }
+        ]
+      }
+{{~#if false~}}{{~/if~}}

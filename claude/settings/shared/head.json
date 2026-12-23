@@ -1,0 +1,29 @@
+"env": {
+    "CLAUDE_MODEL": "claude-sonnet-4-6"
+  },
+  "attribution": {
+    "commit": "Assisted-by: Claude Code:\{{claude:model}}",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Bash(rtk cargo * --message-format=*)",
+      "Bash(git add -A)",
+      "Bash(rtk git add -A)"
+    ],
+    "defaultMode": "auto"
+  },
+  "model": "opus",
+  "skillOverrides": {
+    "cloudflare": "user-invocable-only",
+    "cloudflare-email-service": "user-invocable-only",
+    "durable-objects": "user-invocable-only",
+    "web-perf": "user-invocable-only",
+    "workers-best-practices": "user-invocable-only",
+    "wrangler": "user-invocable-only",
+    "agents-sdk": "user-invocable-only",
+    "sandbox-sdk": "user-invocable-only"
+  }
+{{~#if false~}}{{~/if~}}
