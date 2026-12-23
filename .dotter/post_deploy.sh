@@ -194,3 +194,28 @@ start_wm_service() {
 
 start_wm_service yabai com.asmvik.yabai
 start_wm_service skhd com.koekeishiya.skhd
+
+# MARK: Claude settings drift
+# Dotter skips a settings file the app has rewritten. Its cache holds the last
+# render, so this diff shows only the app's changes.
+
+report_claude_drift() {
+  local name="$1" live="$2"
+  local cache="$repo_root/.dotter/cache/claude/settings/$name.json"
+
+  [ -f "$cache" ] && [ -f "$live" ] || return 0
+  cmp -s "$cache" "$live" && return 0
+
+  {
+    echo "post_deploy: $live has app changes; copy them into claude/settings/$name.json or shared/"
+    diff -u "$cache" "$live" || true
+  } >&2
+}
+
+report_claude_drift work "$HOME/.claude/settings.json"
+
+if [ -d "$HOME/.claude-personal" ]; then
+  report_claude_drift personal "$HOME/.claude-personal/settings.json"
+else
+  report_claude_drift personal "$HOME/.claude/settings.json"
+fi
