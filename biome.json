@@ -2,7 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "files": {
-    "includes": ["**", "!nvim/lazy-lock.json", "!claude/settings"]
+    "includes": ["**", "!nvim/lazy-lock.json", "!claude/settings", "!**/*.md"]
   },
   "linter": {
     "enabled": true,
@@ -12,9 +12,5 @@
   },
   "formatter": {
     "useEditorconfig": true
-  },
-  "markdown": {
-    "formatter": { "enabled": false },
-    "linter": { "enabled": false }
   }
 }
