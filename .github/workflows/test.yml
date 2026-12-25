@@ -18,12 +18,12 @@ concurrency:
 
 env:
   # Generic
-  FORCE_COLOR: '1'
-  CLICOLOR: '1'
+  FORCE_COLOR: "1"
+  CLICOLOR: "1"
   # Python
-  HATCH_VERBOSE: '1'
-  PYTHONUNBUFFERED: '1'
-  STABLE_PYTHON_VERSION: '3.14'
+  HATCH_VERBOSE: "1"
+  PYTHONUNBUFFERED: "1"
+  STABLE_PYTHON_VERSION: "3.14"
 
 jobs:
   # This job checks if the necessary checks have been completed and is used by
@@ -59,12 +59,12 @@ jobs:
     if: github.event_name == 'pull_request'
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: committed-action
-        uses: crate-ci/committed@02af07ed1d11ad69a96ab75f08c9831a4e2c00da  # v1.1.12
+        uses: crate-ci/committed@02af07ed1d11ad69a96ab75f08c9831a4e2c00da # v1.1.12
         with:
           args: -vv --no-merge-commit --no-wip --no-fixup
 
@@ -74,5 +74,5 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87  # v3.1.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
