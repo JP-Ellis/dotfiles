@@ -14,8 +14,7 @@
     "editor.tabSize": 2
   },
   "[github-actions-workflow]": {
-    "editor.defaultFormatter": "redhat.vscode-yaml",
-    "editor.formatOnSave": false
+    "editor.defaultFormatter": "biomejs.biome"
   },
   "[html]": {
     "editor.defaultFormatter": "vscode.html-language-features"
@@ -74,7 +73,7 @@
     "editor.defaultFormatter": "DotJoshJohnson.xml"
   },
   "[yaml]": {
-    "editor.formatOnSave": false
+    "editor.defaultFormatter": "biomejs.biome"
   },
   "chat.tools.terminal.outputLocation": "chat",
   "chat.useAgentSkills": true,
@@ -125,14 +124,6 @@
   "editor.smoothScrolling": true,
   "editor.stickyScroll.enabled": true,
   "editor.unicodeHighlight.ambiguousCharacters": false,
-  "emeraldwalk.runonsave": {
-    "commands": [
-      {
-        "cmd": "yamlfix -c .yamlfix.toml '${file}'",
-        "match": ".*\\.ya?ml$"
-      }
-    ]
-  },
   "eslint.format.enable": true,
   "eslint.lintTask.enable": true,
   "evenBetterToml.formatter.alignComments": true,
