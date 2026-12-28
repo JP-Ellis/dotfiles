@@ -134,7 +134,9 @@ fi
 # LazyVim. The lock file is not tracked, so each machine resolves plugins to
 # whatever is current at update time.
 if check_command "nvim"; then
-  nvim --headless "+Lazy! sync" +qa
+  # Parser builds are asynchronous, so wait for them before quitting.
+  nvim --headless "+Lazy! sync" \
+    "+lua require('nvim-treesitter').update(nil, { summary = true }):wait(300000)" +qa
 fi
 
 ########################################
