@@ -103,7 +103,7 @@
 
 # Backups and storage
 "aqua:SuperCuber/dotter" = "0.13.5"
-"aqua:rustic-rs/rustic" = "0.12.0"
+"aqua:rustic-rs/rustic" = "0.12.1"
 
 # Secrets
 "cargo:rbw" = "1.15.0"
