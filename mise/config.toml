@@ -92,6 +92,8 @@
 
 # Editor CLI for quick edits across repos
 "aqua:neovim/neovim" = "0.13.0"
+# nvim-treesitter compiles its parsers with this CLI.
+"aqua:tree-sitter/tree-sitter" = "0.27.3"
 
 # LLM and AI tools
 "aqua:anthropics/claude-code" = "2.1.358"
