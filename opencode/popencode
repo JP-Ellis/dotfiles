@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+# Resolve mise shims before moving OpenCode's config and credentials.
+bin=$(mise which opencode 2>/dev/null || command -v opencode)
+for tool in rtk claude; do
+  if path=$(mise which "$tool" 2>/dev/null); then
+    export PATH="${path%/*}:$PATH"
+  fi
+done
+export POPENCODE_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_CONFIG_HOME="$HOME/.config/opencode-personal"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-personal"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/opencode-personal"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}/opencode-personal"
+unset OPENCODE_DB OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT
+
+# OpenCode scans ~/.claude even with CLAUDE_CONFIG_DIR set. Disable discovery
+# at all levels. The personal config lists the personal skills and CLAUDE.md
+# files explicitly. Project skills can still live in .opencode/skills.
+export OPENCODE_DISABLE_CLAUDE_CODE=1
+export CLAUDE_CONFIG_DIR="$HOME/.claude-personal"
+
+# Both profiles would bind the same service port. Use a private server for
+# client commands. Server management and local commands reject --standalone.
+case "${1-} ${2-}" in
+"debug paths" | "acp "* | "serve "* | "service "* | "pair "* | "upgrade "* | "update "* | "uninstall "*)
+  exec "$bin" "$@"
+  ;;
+*) exec "$bin" --standalone "$@" ;;
+esac

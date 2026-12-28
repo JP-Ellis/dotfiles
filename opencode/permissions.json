@@ -1,0 +1,4 @@
+[
+  { "action": "shell", "resource": "git add -A *", "effect": "deny" },
+  { "action": "shell", "resource": "rtk git add -A *", "effect": "deny" }
+]

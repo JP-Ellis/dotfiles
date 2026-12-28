@@ -26,6 +26,9 @@
   "bin/vscode-extensions" = "~/.local/bin/vscode-extensions"
   "bin/zmx-ssh" = "~/.local/bin/zmx-ssh"
 
+## OpenCode discovers skills in ~/.claude/skills by default.
+## Use the same device selection for both clients: `claude` plus `claude-home`
+## or `claude-work`. Add `claude-personal` for a second login on work devices.
 [claude]
   [claude.files]
   "claude/CLAUDE.md" = "~/.claude/CLAUDE.md"
@@ -37,6 +40,9 @@
   "claude/skills/diataxis/SKILL.md" = "~/.claude/skills/diataxis/SKILL.md"
   "claude/skills/diataxis/evals" = "~/.claude/skills/diataxis/evals"
   "claude/skills/diataxis/references" = "~/.claude/skills/diataxis/references"
+  "opencode/default.json.hbs" = { target = "~/.config/opencode/opencode.json", type = "template" }
+  "opencode/shared/cli.json" = { target = "~/.config/opencode/cli.json", type = "template" }
+  "opencode/shared/hooks.js" = "~/.config/opencode/plugins/hooks.js"
 
   [claude.variables]
   ## hugvik collector ports for each settings overlay. Empty means no hooks.
@@ -55,14 +61,12 @@
   "claude/settings/work.json" = { target = "~/.claude/settings.json", type = "template" }
   "claude/skills/grafana-eng" = "~/.claude/skills/grafana-eng"
 
-## A second Claude Code profile for machines whose default `claude` signs in to
-## a work account. The shell defines `pclaude` whenever ~/.claude-personal
-## exists.
+## On a work device, use `pclaude` and `popencode` for personal sessions.
+## Run `popencode auth login` once to connect the personal account.
 ##
-## The entries mirror the `claude` package. Each shared source runs through a
-## symlink in claude/personal, because dotter rejects one source in two enabled
-## packages. For the same reason, never enable it together with `claude-home`:
-## both deploy claude/settings/personal.json.
+## Dotter rejects one source in two enabled packages. Shared files go through
+## symlinks in claude/personal and opencode/personal. Never enable this package
+## together with `claude-home`: both deploy claude/settings/personal.json.
 [claude-personal]
   [claude-personal.files]
   "claude/personal/CLAUDE.md" = "~/.claude-personal/CLAUDE.md"
@@ -73,6 +77,10 @@
   "claude/personal/skills/diataxis/SKILL.md" = "~/.claude-personal/skills/diataxis/SKILL.md"
   "claude/personal/skills/diataxis/evals" = "~/.claude-personal/skills/diataxis/evals"
   "claude/personal/skills/diataxis/references" = "~/.claude-personal/skills/diataxis/references"
+  "opencode/popencode" = "~/.local/bin/popencode"
+  "opencode/personal.json.hbs" = { target = "~/.config/opencode-personal/opencode/opencode.json", type = "template" }
+  "opencode/personal/cli.json" = { target = "~/.config/opencode-personal/opencode/cli.json", type = "template" }
+  "opencode/personal/hooks.js" = "~/.config/opencode-personal/opencode/plugins/hooks.js"
 
 [direnv]
   [direnv.files]
