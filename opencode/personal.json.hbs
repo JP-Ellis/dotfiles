@@ -1,0 +1,9 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["~/.claude-personal/CLAUDE.md", "~/.claude-personal/rules/*.md", "CLAUDE.md"],
+  "skills": ["~/.claude-personal/skills"],
+  "providers": {
+    "claude-agent": { "settings": { "configDir": "~/.claude-personal" } }
+  },
+  "permissions": {{include_template "opencode/permissions.json"}}
+}

@@ -33,6 +33,8 @@ Prefer `superpowers:requesting-code-review` for a single task inside a plan. Use
 
 ## Roster
 
+In OpenCode, use `general` for each `general-purpose` dispatch. Leave the model unset for all reviewers and the cohesion check. The Sonnet and Haiku selections below apply to Claude Code. If the Superpowers skills are unavailable, verify each finding directly before acting on it.
+
 Two agents, both on Sonnet. One carries the whole blind lens, the other the whole sighted lens.
 
 | Agent | Model | Covers |

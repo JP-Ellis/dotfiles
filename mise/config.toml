@@ -97,6 +97,7 @@
 
 # LLM and AI tools
 "aqua:anthropics/claude-code" = "2.1.358"
+opencode = "2.6.7"
 "github:rtk-ai/rtk" = "v1.4.0"
 "github:ggml-org/llama.cpp" = { version = "latest", version_prefix = "b", prerelease = true }
 
