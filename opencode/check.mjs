@@ -1,4 +1,6 @@
-// Run the deployed profiles against a local model endpoint to inspect the prompt.
+// Run `node opencode/check.mjs` to test the home, work and personal profiles.
+// Deploy into a temporary home. Capture OpenCode's prompts locally to verify
+// the shared instructions and ensure only work sessions see Grafana skills.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
