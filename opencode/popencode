@@ -9,6 +9,18 @@ for tool in rtk claude; do
   fi
 done
 export POPENCODE_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+# The server and its terminals run Git and mise with the XDG paths set below.
+# Git finds its config, ignore and attributes files only through XDG_CONFIG_HOME.
+export MISE_CONFIG_DIR="${MISE_CONFIG_DIR:-$POPENCODE_CONFIG_HOME/mise}"
+export MISE_DATA_DIR="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}"
+export MISE_STATE_DIR="${MISE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/mise}"
+export MISE_CACHE_DIR="${MISE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/mise}"
+if [ ! -e "$HOME/.config/opencode-personal/git" ]; then
+  mkdir -p "$HOME/.config/opencode-personal"
+  ln -sfn "$POPENCODE_CONFIG_HOME/git" "$HOME/.config/opencode-personal/git"
+fi
+
 export XDG_CONFIG_HOME="$HOME/.config/opencode-personal"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-personal"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/opencode-personal"
