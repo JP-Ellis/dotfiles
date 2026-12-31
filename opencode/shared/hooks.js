@@ -16,6 +16,9 @@ export default {
           env[key] = value.slice(0, -"/opencode-personal".length);
         }
       }
+      // Let `opencode` started from here load the default profile's skills.
+      delete env.OPENCODE_DISABLE_CLAUDE_CODE;
+      delete env.POPENCODE_CONFIG_HOME;
     });
 
     let warned = false;

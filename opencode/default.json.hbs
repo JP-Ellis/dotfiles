@@ -1,5 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "instructions": ["~/.claude/CLAUDE.md", "~/.claude/rules/*.md"],
+  "providers": {
+    "claude-agent": { "settings": { "configDir": "~/.claude" } }
+  },
   "permissions": {{include_template "opencode/permissions.json"}}
 }
