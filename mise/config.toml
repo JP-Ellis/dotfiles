@@ -70,7 +70,7 @@
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.146"
 "aqua:casey/just" = "1.60.0"
 "cargo:tokei" = "15.0.0"
-"aqua:crate-ci/typos" = "1.53.0"
+"aqua:crate-ci/typos" = "1.54.0"
 "github:rvben/rumdl" = "0.5.0"
 "npm:eslint" = "10.17.0"
 "npm:prettier" = "3.10.3"
