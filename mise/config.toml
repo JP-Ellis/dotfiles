@@ -55,7 +55,7 @@
 "aqua:01mf02/jaq" = "3.3.0"
 "cargo:mdopen" = "0.6.0"
 "aqua:BurntSushi/ripgrep" = "16.0.0"
-"aqua:watchexec/watchexec" = "2.10.0"
+"aqua:watchexec/watchexec" = "4.0.1"
 "aqua:sxyazi/yazi" = "26.9.1"
 
 # Task runners and quality checks
